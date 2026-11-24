@@ -4578,8 +4578,12 @@ The full offline suite passes **170 tests**: 161 after the merge, plus nine new 
   Akshath's sign-off.
 - **Cell model only:** the chip data describe the cell; the read circuit enters only as the added
   read noise. No temperature, drift, or write errors.
-- **Forced b = 4:** at 64–256 MB the budget alone would pick one-bit cells, with negligible
-  faults. These conditions assume 16-level cells are used anyway.
+- **b = 4 (16-level cells) is an assumption.** At 64–256 MB the budget alone would pick one-bit
+  cells, with negligible faults (6.6 × 10⁻¹³ to 5.2 × 10⁻¹⁰ per cell). 16-level cells are chosen
+  for density and area, not because capacity requires them.
+- **One older record still refuses re-verification.** The Step 8 pilot run
+  `resnet18-cifar10-lora-r4-p001-seed52-train42` recorded a `training/recovery.py` hash
+  (`784fbef0…`) that no accepted-change entry covers. It predates this work and is left as is.
 - **Small samples:** 5 seeds per entry. No-repair SDs reach 7–9 pp at 14% faults.
 - **Scope:** ResNet-18 only. No TinyBERT, no LoRA, and no minimum-distance mapping.
 

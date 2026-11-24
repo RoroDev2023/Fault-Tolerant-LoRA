@@ -33,9 +33,10 @@ from fault_lora.models.resnet import build_resnet18
 from fault_lora.training.baseline import choose_device, seed_worker
 
 
-BASE_KINDS = ("clean", "clustered", "faulty", "retrained-clustered", "retrained-faulty")
-PATTERN_KINDS = ("faulty", "retrained-faulty")
-BASE_LABELS = {"clean": "Clean base", "clustered": "Clustered base", "faulty": "Faulty base", "retrained-clustered": "Retrained clustered base", "retrained-faulty": "Retrained faulty base"}
+BASE_KINDS = ("clean", "clustered", "faulty", "retrained-clustered", "retrained-faulty", "device-faulty", "device-bn-faulty")
+PATTERN_KINDS = ("faulty", "retrained-faulty", "device-faulty", "device-bn-faulty")
+BASE_LABELS = {"clean": "Clean base", "clustered": "Clustered base", "faulty": "Faulty base", "retrained-clustered": "Retrained clustered base", "retrained-faulty": "Retrained faulty base",
+               "device-faulty": "Device-fault base", "device-bn-faulty": "Device-fault base, BN recalibrated"}
 
 
 @dataclass
@@ -100,6 +101,9 @@ def prepare_sources(root, config):
     if config.base_kind.startswith("retrained-"):
         from fault_lora.training.retrained_bases import prepare_retrained_sources
         return prepare_retrained_sources(root, config)
+    if config.base_kind.startswith("device-"):   # Step 14b: Step 14a device-model patterns
+        from fault_lora.training.device_bases import prepare_device_sources
+        return prepare_device_sources(root, config)
     directory = root / config.source_sweep_results
     require(json.loads((directory / "status.json").read_text())["status"] == "complete", "Source sweep is incomplete")
     sweep_config = SweepConfig(**json.loads((directory / "config.json").read_text()))
@@ -160,6 +164,9 @@ def build_base_state(config, encoding, paths):
     if config.base_kind.startswith("retrained-"):
         from fault_lora.training.retrained_bases import build_retrained_state
         return build_retrained_state(config, encoding, paths)
+    if config.base_kind.startswith("device-"):
+        from fault_lora.training.device_bases import build_device_state
+        return build_device_state(config, encoding, paths)
     if config.base_kind == "clean":
         state = torch.load(paths["clean"], map_location="cpu", weights_only=True)["model_state_dict"]
         require(set(state) == set(encoding["clustered_tensors"]) | set(encoding["untouched_state"]), "Clean checkpoint and encoding describe different tensors")
@@ -467,7 +474,9 @@ def run_recovery(config, project_root):
                     "base_selection": {"clean": "Step 3 validation-selected clean checkpoint; no clustering or faults.", "clustered": "Decoded Step 4 encoding with zero faults.",
                                        "faulty": "Step 4 encoding read through the configured saved static pattern.",
                                        "retrained-clustered": "Step 11a codebook-retrained encoding with zero faults.",
-                                       "retrained-faulty": "Step 11a codebook-retrained encoding read through the configured Step 11b static pattern."}[config.base_kind],
+                                       "retrained-faulty": "Step 11a codebook-retrained encoding read through the configured Step 11b static pattern.",
+                                       "device-faulty": "Step 11a codebook-retrained encoding read through the configured Step 14a device-model (CTT) pattern, sorted mapping.",
+                                       "device-bn-faulty": "As device-faulty, with that pattern's Step 14a recalibrated BatchNorm statistics (BN recalibration, then LoRA)."}[config.base_kind],
                     "pattern_selection": "Configured saved pattern; initial default is first ordinal at p=0.01, not selected by its score." if config.pattern_id is not None else "No fault pattern; pattern_id is null.",
                     "test_policy": "Same fixed base before/after; each model evaluated once on official test after validation-only checkpoint selection.",
                     "frozen_state": "All base weights, biases, BatchNorm affine parameters, running statistics and counters unchanged. Model stays in eval mode with adapter gradients enabled.",

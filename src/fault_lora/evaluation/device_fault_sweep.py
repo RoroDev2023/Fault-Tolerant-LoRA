@@ -324,7 +324,9 @@ def run_device_fault_sweep(config, project_root):
         source_paths["step11c_bn_measurements"], source_hashes["step11c_bn_measurements"] = root / config.step11c_bn_results / "measurements.json", sha256_file(root / config.step11c_bn_results / "measurements.json")
         print(json.dumps({"event": "reference_complete", "no_repair": no_repair, "bn_recalibrated": recalibrated,
                           "bn_difference_from_step11c": reference["bn_recalibrated_num_correct_difference_from_step11c"]}), flush=True)
-        other = {mapping: next(m for m in config.mappings if m != mapping) if len(config.mappings) > 1 else None for mapping in config.mappings}
+        # The audit's binding check needs the opposite mapping even when only one mapping is run.
+        opposite = {mapping: encodings.get(next(m for m in MAPPINGS if m != mapping)) or remap_encoding(encoding, next(m for m in MAPPINGS if m != mapping))
+                    for mapping in config.mappings}
         for entry in entries:
             entry_started = time.monotonic()
             current = encodings[entry["mapping"]]
@@ -333,7 +335,7 @@ def run_device_fault_sweep(config, project_root):
             save_torch(pattern_path, pattern)
             saved = torch.load(pattern_path, map_location="cpu", weights_only=True)
             state = apply_level_fault_pattern(current, saved)
-            summary, checks = audit_level_pattern(current, encodings[other[entry["mapping"]]], pattern, saved, state, z_threshold=config.z_threshold)
+            summary, checks = audit_level_pattern(current, opposite[entry["mapping"]], pattern, saved, state, z_threshold=config.z_threshold)
             write_json(results_dir / "audit" / f"{entry['record_id']}.json", {"record_id": entry["record_id"], "kind": pattern["kind"], "passed": True, "checks": checks})
             errors = pattern_errors(current, saved)
             weight_error = {**errors, "mean_squared_change_per_cell_gap_units": errors["sum_squared_change_gap_units"] / summary["eligible_cells"],

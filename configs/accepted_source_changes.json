@@ -26,8 +26,8 @@
   {
     "path": "src/fault_lora/training/recovery.py",
     "old_sha256": "6fb75fc3d93e2056b3f91479d29f55289696cc1ae642171e893b90fbd4cd645e",
-    "new_sha256": "21c70064173763b0cbaf34623fe737f64335fe2e9c176bf5928dda12d094782d",
-    "reason": "Verification-path change for the dependency-hash fix (2026-10-18): prepare_sources, run_recovery, load_recovered_model and evaluate_adapter_on_base now compare recorded hashes through the shared rule and report accepted changes. No change to training, evaluation, or result computation. Recorded by 42 re-verified record(s). Updated 2026-10-19 (Step 11c): recovery.py also gained base kinds retrained-clustered and retrained-faulty; prepare_sources and build_base_state dispatch them to training/retrained_bases.py, and run_recovery's labels and fault_counts condition cover them. Existing base kinds behave exactly as before.",
+    "new_sha256": "e2020e9e1d856635625f5e888b2b11dec40d17837adb254acbfd780a31a27dc4",
+    "reason": "Verification-path change for the dependency-hash fix (2026-10-18): prepare_sources, run_recovery, load_recovered_model and evaluate_adapter_on_base now compare recorded hashes through the shared rule and report accepted changes. No change to training, evaluation, or result computation. Recorded by 42 re-verified record(s). Updated 2026-10-19 (Step 11c): recovery.py also gained base kinds retrained-clustered and retrained-faulty; prepare_sources and build_base_state dispatch them to training/retrained_bases.py, and run_recovery's labels and fault_counts condition cover them. Existing base kinds behave exactly as before. Step 14b (2026-11-24): dispatch-only hooks. Base kinds device-faulty and device-bn-faulty (Step 14a CTT patterns, sorted mapping; BN-recalibrated variant) are passed to the new training/device_bases.py; BASE_KINDS, PATTERN_KINDS, BASE_LABELS and the manifest base description gain the two kinds. No existing base kind, the recipe, training, selection or evaluation changes.",
     "date": "2026-10-18",
     "commit": "159ec94"
   },
@@ -50,8 +50,8 @@
   {
     "path": "src/fault_lora/training/recovery.py",
     "old_sha256": "d14c2184acfba5ddbdda676b481829ea9985b846a6e26fd7f9af7c0db04d126a",
-    "new_sha256": "21c70064173763b0cbaf34623fe737f64335fe2e9c176bf5928dda12d094782d",
-    "reason": "Step 11c verification-preserving extension: base kinds retrained-clustered and retrained-faulty are dispatched to training/retrained_bases.py; labels and the fault_counts condition cover them. Existing base kinds behave exactly as before. This version (with the shared hash rule) was recorded by the Step 11a, Step 11b, and dependency-regression records.",
+    "new_sha256": "e2020e9e1d856635625f5e888b2b11dec40d17837adb254acbfd780a31a27dc4",
+    "reason": "Step 11c verification-preserving extension: base kinds retrained-clustered and retrained-faulty are dispatched to training/retrained_bases.py; labels and the fault_counts condition cover them. Existing base kinds behave exactly as before. This version (with the shared hash rule) was recorded by the Step 11a, Step 11b, and dependency-regression records. Step 14b (2026-11-24): dispatch-only hooks. Base kinds device-faulty and device-bn-faulty (Step 14a CTT patterns, sorted mapping; BN-recalibrated variant) are passed to the new training/device_bases.py; BASE_KINDS, PATTERN_KINDS, BASE_LABELS and the manifest base description gain the two kinds. No existing base kind, the recipe, training, selection or evaluation changes.",
     "date": "2026-10-19",
     "commit": "9fcd59a"
   },
@@ -158,5 +158,21 @@
     "date": "2026-11-24",
     "commit": "0a0db99",
     "reason": "Merge of origin/level-dependent-faults (d1c39e4, Akshath's device fault model) into the Steps 1-13b line, plus the 2026-11-24 unification (docs/fault-model-comparison.md section 5): device_models.LevelFaultModel is the one source of per-level probabilities, faults.generate_device_fault_pattern the one sampler and static_adjacent_physical_levels_device_v1 the one kind for new patterns, faults.summarize/apply the one validator (the Step 13b kind stays readable as a legacy kind), clustering.with_level_order + most_common_at_level0 the one mapping. gaussian_level_errors now takes its one-level probabilities from device_models.gaussian_window_model (bit-identical to the saved Step 13b probabilities); adds --device with CTT options (device_level_table) and fixes the 'Wrote ...' print for results outside the repository."
+  },
+  {
+    "path": "src/fault_lora/training/recovery.py",
+    "old_sha256": "21c70064173763b0cbaf34623fe737f64335fe2e9c176bf5928dda12d094782d",
+    "new_sha256": "e2020e9e1d856635625f5e888b2b11dec40d17837adb254acbfd780a31a27dc4",
+    "date": "2026-11-24",
+    "commit": "8867d45",
+    "reason": "Step 14b (2026-11-24): dispatch-only hooks for base kinds device-faulty and device-bn-faulty (training/device_bases.py). Recorded by Step 9b-11c runs and the Step 12/13 regression chain; no existing base kind, the recipe, training, selection or evaluation changes."
+  },
+  {
+    "path": "src/fault_lora/evaluation/device_fault_sweep.py",
+    "old_sha256": "42bca2e17297c5c9864a06c7a459e7f7a7416f274ebeb5cef4d1f652fea8f7e7",
+    "new_sha256": "279d2d6eeaf53a0d78cd66a4a220df9c00f85cced1bff90fc4b271a83bc31fcb",
+    "date": "2026-11-24",
+    "commit": "8714fea",
+    "reason": "Step 14b (2026-11-24): the audit's mapping-binding check now builds the opposite mapping even when a run declares a single mapping (it previously failed with KeyError). Runs with both mappings, including the saved Step 14a run, behave identically."
   }
 ]
