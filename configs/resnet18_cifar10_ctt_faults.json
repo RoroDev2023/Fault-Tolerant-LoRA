@@ -1,0 +1,52 @@
+{
+  "run_id": "resnet18-cifar10-ctt-faults-seed1400",
+  "source_sweep_results": "results/resnet18-cifar10-retrained-fault-sweep-seed42",
+  "source_audit_results": "results/resnet18-cifar10-retrained-fault-checks-seed42",
+  "step11c_bn_results": "results/resnet18-cifar10-retrained-bn-recalibration-seed42",
+  "clean_checkpoint_sha256": "7a9d200cbce14c01ddadb68c3a94ce8a9a7990a4cfcdfb7d9f5ae4bdfac47439",
+  "fault_models": [
+    {
+      "model_id": "ctt-cell",
+      "device": "ctt_maxnvm2019",
+      "read_noise_ua": 0.0
+    },
+    {
+      "model_id": "ctt-rn0p92",
+      "device": "ctt_maxnvm2019",
+      "read_noise_ua": 0.92
+    },
+    {
+      "model_id": "ctt-rn1p29",
+      "device": "ctt_maxnvm2019",
+      "read_noise_ua": 1.29
+    },
+    {
+      "model_id": "ctt-rn1p76",
+      "device": "ctt_maxnvm2019",
+      "read_noise_ua": 1.76
+    }
+  ],
+  "mappings": [
+    "sorted",
+    "frequent-at-0"
+  ],
+  "seeds": [
+    1400,
+    1401,
+    1402,
+    1403,
+    1404
+  ],
+  "num_levels": 16,
+  "z_threshold": 5.0,
+  "calibration_examples": 5000,
+  "calibration_batch_size": 250,
+  "calibration_seed": 42,
+  "evaluation_batch_size": 256,
+  "device": "mps",
+  "cpu_threads": 4,
+  "num_workers": 2,
+  "data_root": "data",
+  "results_root": "results",
+  "checkpoint_root": "checkpoints"
+}

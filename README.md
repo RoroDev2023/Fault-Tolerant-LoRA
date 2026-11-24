@@ -4333,6 +4333,256 @@ Step 13b checks.
 - **Scope:** ResNet-18 only. TinyBERT and LoRA are not included (Part B, later
   stages).
 
+## Step 14a: CTT device faults on ResNet-18 (evaluation only)
+
+**Purpose:** rerun the Step 13b design with Akshath's measured CTT device model in place of the
+assumed Gaussian σ / window, and recheck the most-frequent-cluster-on-level-0 mapping under that
+model.
+
+**Scope:** evaluation only. No LoRA and no weight training; the only repair is BatchNorm
+recalibration.
+
+> **Provisional device numbers.** The four device conditions are provisional until Akshath
+> confirms them:
+>
+> - the CTT 16-level rebuild of the 8-level MaxNVM chip: fixed read window, flat programmed σ =
+>   1.29 µA, and even spacing below L1;
+> - the read-noise values 0.92, 1.29 and 1.76 µA.
+>
+> The σ / window grid of Steps 13a/13b is kept only as a sensitivity axis.
+
+![Realized cell fault rate, test accuracy with no repair, and test accuracy after BatchNorm recalibration for four CTT conditions and two cluster-to-level mappings.](docs/figures/resnet18-cifar10-step14a-ctt-faults.png)
+
+[Download the PDF figure](docs/figures/resnet18-cifar10-step14a-ctt-faults.pdf).
+
+### Preparation: one level-dependent fault path
+
+Branch `device-fault-merge` merges Akshath's `level-dependent-faults` (`d1c39e4`) into
+Steps 1–13b. It implements the unification proposed in
+[`docs/fault-model-comparison.md`](docs/fault-model-comparison.md).
+
+- **Probabilities:** `device_models.LevelFaultModel` is the one source of per-level
+  probabilities.
+  - The Step 13a Gaussian is now a device, `gaussian_window`.
+  - Level-0 protection (`protect_level0`) is a transform allowed for the Gaussian model only;
+    measured devices model L0 physically.
+  - `fault_rate_estimate.gaussian_level_errors` and `level_faults.gaussian_level_probabilities`
+    are wrappers. They reproduce the saved Step 13b probabilities bit for bit.
+- **Sampling:** `faults.generate_device_fault_pattern` is the one sampler, and
+  `static_adjacent_physical_levels_device_v1` is the one kind written for new patterns.
+  - `level_faults.generate_level_fault_pattern` is a wrapper over it.
+  - **All 45 saved Step 13b transitions are reproduced exactly** from the saved probabilities and
+    seeds. A test checks one pattern per σ × condition.
+- **Validation and decoding:** `faults.summarize_fault_pattern` / `apply_fault_pattern` read the
+  uniform, device and legacy Step 13b kinds. The saved Step 13b run re-verifies in full.
+- **Audit:** the Step 13b audit is generalized in `evaluation/level_fault_audit.py` and used for
+  every new level-dependent pattern.
+  - For expected counts below 5 (such as CTT L0, about 10⁻¹² per cell), a count bound replaces the
+    z-score.
+  - The Step 6 audit stays frozen for uniform patterns.
+- **Mapping:** `clustering.with_level_order` + `most_common_at_level0` is the one mapping
+  implementation. `level_faults.remap_encoding` wraps it and rebuilds the saved Step 13b
+  encodings exactly: same tensors, dtypes and fingerprints.
+- **The uniform Step 5–7 path is unchanged.** The Step 5 and Step 7 uniform patterns regenerate
+  byte-identically, and all eight Step 6 checks reproduce the original report.
+- **Step 13a CLI:** gains `--device` with `--read-noise-ua`, `--l0-gap-ua`, `--sigma-prog-ua` and
+  `--sigma-mode`, and prints correctly when results go outside the repository.
+- **Accepted source changes:** one set of seven entries, from the old hashes to the final hashes,
+  dated 2026-11-24.
+  - Four shared files, old versions from `3362f7b`: `faults.py`, `clustering.py`,
+    `fault_simulation.py`, `fault_checks.py`.
+  - Three Step 13a/13b files the refactor had to change, recorded by the Step 13b run (old
+    versions from `0a0db99`): `level_faults.py`, `level_fault_sweep.py`,
+    `fault_rate_estimate.py`.
+  - With them, the Step 11b, 12b and 13b source records are accepted again.
+
+### Budget table: 64 / 128 / 256 MB, CTT MaxNVM
+
+The budget never binds for these models at 64–256 MB under either meaning. One-bit cells (b = 1)
+always fit: they need 44.7M cells for ResNet-18, 18.6M for TinyBERT Linear-only, and 57.3M for
+TinyBERT Linear + embeddings, against 537M one-bit cells in 64 MB.
+
+- **At the fewest bits per cell that fit (b = 1)**, the CTT cell fault probability is negligible:
+  6.6 × 10⁻¹³ (cell only), 7.7 × 10⁻¹², 4.7 × 10⁻¹¹ and 5.2 × 10⁻¹⁰ (read noise 0.92 / 1.29 /
+  1.76 µA).
+- **With b = 4 forced** (one 16-level cell per 4-bit index, the configuration the simulator
+  runs), the table below applies. The numbers do not depend on the budget, because b = 4 fits at
+  64–256 MB.
+
+| Condition | L0 | L1 | L2–L14 | L15 | Mean, ResNet-18 level use | Mean, TinyBERT Linear-only | Mean, TinyBERT Linear + emb | Mean, equal use |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| cell only | 6.6e-13 | 0.674% | 1.35% | 0.674% | 1.33% | 1.34% | 1.34% | 1.18% |
+| + 0.92 µA read noise | 7.7e-12 | 2.20% | 4.41% | 2.20% | 4.36% | 4.38% | 4.37% | 3.86% |
+| + 1.29 µA | 4.7e-11 | 4.01% | 8.02% | 4.01% | 7.94% | 7.97% | 7.96% | 7.02% |
+| + 1.76 µA | 5.2e-10 | 7.17% | 14.3% | 7.17% | 14.2% | 14.2% | 14.2% | 12.5% |
+
+- **L1** reads up (to L2) at the listed rate; its read down to L0 is about as rare as L0's own
+  faults.
+- **Cells needed at b = 1 / 2 / 3 / 4:**
+  - ResNet-18: 44,688,128 / 22,344,064 / 14,896,043 / 11,172,032;
+  - TinyBERT Linear-only: 18,602,688 / 9,301,344 / 6,200,896 / 4,650,672;
+  - TinyBERT Linear + emb: 57,335,616 / 28,667,808 / 19,111,872 / 14,333,904.
+
+Command and output:
+
+```zsh
+.venv/bin/python scripts/device_budget_table.py --budget-mb 64 128 256 --model resnet18 tinybert-linear tinybert-linear-emb \
+    --read-noise-ua 0 0.92 1.29 1.76 --run-id ctt-budget-table-64-128-256mb
+```
+
+The full table (per-level values, both budget meanings) is in
+`results/ctt-budget-table-64-128-256mb/summary.{json,csv,md}`.
+
+### Method
+
+- **Conditions, declared before running:** CTT MaxNVM, 16 levels, with read noise 0 (cell only),
+  0.92, 1.29 and 1.76 µA. Each is crossed with the `sorted` mapping and the
+  most-frequent-cluster-at-level-0 mapping (`frequent-at-0`), with pattern seeds 1400–1404.
+  - That makes 40 patterns plus the fault-free reference.
+  - Base: the retrained ResNet-18 (Step 11a `codebook-bnstats`) through the verified Step 11b
+    chain.
+  - No `level0_safe` flag: under CTT, L0 is protected by the measured 50.3 µA L0–L1 gap.
+- **Measurements:** each pattern was measured with no repair and after BatchNorm recalibration
+  (Step 9b method: 5,000 unlabeled training images, seed 42), on validation (5,000) and test
+  (10,000).
+- **Reference:** the fault-free reference reproduced the Step 11b record (no repair) and the
+  Step 11c record (BN recalibrated) exactly.
+- **Audit:** every pattern passed the generalized audit:
+  - seeded regeneration and saved round trip;
+  - the independent decoding oracle (±1 only, edges inward, unselected and reliable state
+    unchanged);
+  - no zero-probability transition;
+  - per-level rates within sampling error (largest |z| = 2.86);
+  - binding to its mapping's encoding.
+
+  No L0 transition occurred in any pattern. Realized rates are within 0.02 pp of the requested
+  level-use averages.
+- **Weight-error diagnostic:** the Step 13b diagnostic is now computed for every pattern inside
+  the run.
+
+### Results
+
+Values are mean ± sample SD over 5 seeds. The fault-free reference is **91.09%** test (91.84%
+validation) with no repair, and **90.72%** test (90.80% validation) after BN recalibration.
+
+**Test split (10,000 images):**
+
+| Condition | Mapping | Realized cell fault rate | No repair | BN recalibrated | BN gain (pp) |
+| --- | --- | ---: | ---: | ---: | ---: |
+| cell only | sorted | 1.33% | 90.25 ± 0.38 | 90.35 ± 0.16 | +0.10 ± 0.37 |
+| cell only | frequent-at-0 | 1.17% | 89.44 ± 1.39 | 90.26 ± 0.15 | +0.82 ± 1.28 |
+| + 0.92 µA | sorted | 4.36% | 87.82 ± 1.72 | 90.06 ± 0.42 | +2.24 ± 1.33 |
+| + 0.92 µA | frequent-at-0 | 3.82% | 87.35 ± 1.10 | 89.86 ± 0.34 | +2.51 ± 0.81 |
+| + 1.29 µA | sorted | 7.95% | 83.90 ± 1.29 | 89.39 ± 0.45 | +5.49 ± 1.09 |
+| + 1.29 µA | frequent-at-0 | 6.96% | 81.55 ± 3.97 | 88.96 ± 0.64 | +7.41 ± 3.52 |
+| + 1.76 µA | sorted | 14.21% | 71.14 ± 8.51 | 88.32 ± 0.77 | +17.18 ± 7.86 |
+| + 1.76 µA | frequent-at-0 | 12.44% | 72.75 ± 6.96 | 88.14 ± 1.14 | +15.39 ± 5.89 |
+
+**Validation split, no repair / BN recalibrated:**
+
+| Condition | sorted | frequent-at-0 |
+| --- | --- | --- |
+| cell only | 91.04 ± 0.39 / 90.42 ± 0.15 | 90.26 ± 1.45 / 90.44 ± 0.17 |
+| + 0.92 µA | 88.50 ± 1.66 / 90.24 ± 0.33 | 87.68 ± 1.37 / 90.02 ± 0.30 |
+| + 1.29 µA | 84.31 ± 0.87 / 89.69 ± 0.39 | 82.21 ± 3.88 / 89.63 ± 0.55 |
+| + 1.76 µA | 71.11 ± 8.82 / 88.44 ± 0.81 | 73.12 ± 7.12 / 88.33 ± 1.26 |
+
+**frequent-at-0 minus sorted**, paired by condition and seed, in pp (range in brackets). Bold
+marks a range that excludes zero.
+
+| Condition | Test, no repair | Test, BN | Validation, no repair | Validation, BN |
+| --- | ---: | ---: | ---: | ---: |
+| cell only | −0.81 ± 1.31 [−3.06, +0.20] | −0.09 ± 0.16 [−0.29, +0.09] | −0.78 ± 1.39 [−3.16, +0.22] | +0.02 ± 0.13 [−0.12, +0.22] |
+| + 0.92 µA | −0.47 ± 0.84 [−1.54, +0.53] | −0.20 ± 0.24 [−0.57, +0.01] | −0.82 ± 0.71 [−1.56, +0.10] | **−0.22 ± 0.12 [−0.36, −0.04]** |
+| + 1.29 µA | −2.35 ± 3.25 [−6.79, +1.03] | −0.43 ± 0.35 [−0.95, +0.02] | −2.10 ± 3.36 [−6.38, +1.24] | −0.06 ± 0.19 [−0.26, +0.24] |
+| + 1.76 µA | +1.61 ± 7.66 [−8.16, +9.57] | −0.18 ± 0.68 [−0.81, +0.62] | +2.02 ± 7.88 [−7.54, +10.16] | −0.12 ± 0.61 [−0.92, +0.74] |
+
+**Decoded weight error per cell** (in squared units of the tensor's median sorted neighbor gap):
+
+| | cell only | + 0.92 µA | + 1.29 µA | + 1.76 µA |
+| --- | ---: | ---: | ---: | ---: |
+| sorted | 0.0142 | 0.0465 | 0.0846 | 0.1511 |
+| frequent-at-0 | 0.0172 | 0.0565 | 0.1028 | 0.1835 |
+
+Under `frequent-at-0`, 14.4% of faults land exactly two clusters away and none further; under
+`sorted` every fault moves one cluster.
+
+**Interpretation, limited to these measurements:**
+
+- **Under CTT the sorted mapping already has a protected level 0.** The measured L0 gap makes L0
+  faults, and L1 → L0 reads, about 10⁻¹² to 10⁻¹⁰ per cell. So `frequent-at-0` no longer creates
+  the 6–8-cluster level 1 → 0 jumps seen in Step 13b.
+- **The neighbor skip remains.** Removing the frequent cluster from the middle of the order makes
+  its two neighbors adjacent, so 14.4% of faults skip a cluster. The mapping has about 12% fewer
+  faults but about 21% more squared weight error in every condition.
+- **`frequent-at-0` does not improve accuracy under any CTT condition.**
+  - 13 of the 16 paired means are negative.
+  - Only one comparison has all five seeds sharing a sign: validation after BN at 0.92 µA,
+    −0.22 pp.
+  - The harm is smaller than in Step 13b (where the Gaussian model also allowed the long level
+    1 → 0 jumps). Most differences are within the seed spread.
+- **No-repair damage with the sorted mapping** is 0.84 pp (cell only, 1.33% faults), 3.3 pp,
+  7.2 pp, and 20.0 pp (14.2% faults).
+- **BatchNorm recalibration recovers most of it:** to within 0.4–2.4 pp (sorted) and 0.5–2.6 pp
+  (`frequent-at-0`) of the fault-free BN reference.
+- **Agreement with Step 13b:** the cell-only condition (1.33% faults) behaves like Step 13b's
+  σ / window = 0.013 (1.03% faults). BN-recalibrated accuracy is 90.35 vs 90.50.
+
+### Commands and files
+
+```zsh
+/usr/bin/python3 -c 'import os, sys; os.setsid(); os.execvp(sys.argv[1], sys.argv[1:])' nohup caffeinate -i ./run_step14a.sh > results/step14a_ctt_faults.log 2>&1 < /dev/null &
+# run_step14a.sh calls:
+.venv/bin/python scripts/run_device_fault_sweep.py --config configs/resnet18_cifar10_ctt_faults.json
+.venv/bin/python scripts/estimate_fault_rate.py --model resnet18 --device ctt_maxnvm2019 --read-noise-ua 0.92   # Step 13a CLI with a device
+```
+
+- **Run history:** one detached job, ending 16:55:26 UTC on 2026-11-24, 541 s on MPS (about 12 s
+  per pattern). No failures or reruns.
+  - Verification passed: 40 records, patterns re-hashed and re-summarized, 40 audits, 4 fault
+    models reproduced from their specs, identical fault-free decoding under both mappings, a
+    recomputed aggregate, CSV equal to JSON, 62 input artifacts, and unchanged source.
+- **New code:**
+  - `src/fault_lora/evaluation/device_fault_sweep.py` (the runner);
+  - `src/fault_lora/evaluation/level_fault_audit.py` (the generalized audit);
+  - `src/fault_lora/memory/device_budget.py` and `scripts/device_budget_table.py` (the budget
+    table);
+  - `scripts/run_device_fault_sweep.py` and `configs/resnet18_cifar10_ctt_faults.json`.
+- **Changed code:** the seven files listed under Preparation; `device_models.py` gains
+  `gaussian_window`, `protect_level0`, and their `device_model` options.
+- **Tests:** `tests/test_device_fault_sweep.py` (2) and additions to `tests/test_level_faults.py`
+  (4) and `tests/test_fault_rate_estimate.py` (3).
+  - The Gaussian model and the level-0 transform.
+  - The legacy kind through the shared validator.
+  - The CTT audit.
+  - The saved Step 13b encodings and transitions reproduced (needs the local artifacts).
+  - The 13a `--device` path and the print fix.
+  - The budget table.
+  - An end-to-end tiny CTT sweep with verification.
+
+| Artifact | Purpose |
+| --- | --- |
+| `results/resnet18-cifar10-ctt-faults-seed1400/measurements.json`, `.csv`, `conditions/` | Every pattern's counts, weight error, and accuracy on both splits, with no repair and with BN recalibration. |
+| `…/aggregate.json` | Per condition × mapping statistics and paired differences against `sorted`. |
+| `…/fault_models.json` | The four `LevelFaultModel`s (per-level probabilities, chip parameters). |
+| `…/reference.json`, `mapping_report.json`, `audit/*.json` | Fault-free reference, per-tensor mapping table, per-pattern audits. |
+| `…/device_faults.png` / `.pdf` | The figure above; byte-identical copies in `docs/figures/`. |
+| `…/verification.json`, `manifest.json` | Checks and input hashes. |
+| `checkpoints/resnet18-cifar10-ctt-faults-seed1400/` | Both mapped encodings, 40 patterns, and BN statistics (303 MB). |
+
+The full offline suite passes **170 tests**: 161 after the merge, plus nine new checks.
+
+### Limitations
+
+- **Provisional device numbers:** the 16-level CTT rebuild and the read-noise values await
+  Akshath's sign-off.
+- **Cell model only:** the chip data describe the cell; the read circuit enters only as the added
+  read noise. No temperature, drift, or write errors.
+- **Forced b = 4:** at 64–256 MB the budget alone would pick one-bit cells, with negligible
+  faults. These conditions assume 16-level cells are used anyway.
+- **Small samples:** 5 seeds per entry. No-repair SDs reach 7–9 pp at 14% faults.
+- **Scope:** ResNet-18 only. No TinyBERT, no LoRA, and no minimum-distance mapping.
+
 ## Next steps
 
 9. **Remaining ResNet-18 comparisons:** Step 9b covered matched clean and
@@ -4357,8 +4607,10 @@ Step 13b checks.
     still has to supply.
     Step 13b added the level-dependent simulator and evaluated two
     cluster-to-level mappings on ResNet-18 with no repair and BN
-    recalibration. Still open: minimum-distance mappings, TinyBERT, and LoRA
-    at these rates.
+    recalibration. Step 14a unified the fault path with Akshath's device
+    model and evaluated four provisional CTT conditions on ResNet-18.
+    Still open: Akshath's sign-off on the CTT rebuild, minimum-distance
+    mappings, TinyBERT, and LoRA at these rates.
 
 Training, validation, and test data will remain separate. Future experiments
 must document assumptions and save configurations, seeds, fault patterns,
