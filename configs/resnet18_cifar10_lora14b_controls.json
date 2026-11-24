@@ -1,0 +1,11 @@
+{
+  "run_id": "resnet18-cifar10-lora14b-controls",
+  "matrix_config": "configs/resnet18_cifar10_lora14b_matrix.json",
+  "step14a_results": "results/resnet18-cifar10-ctt-faults-seed1400",
+  "conditions": ["ctt-rn0p92", "ctt-rn1p29", "ctt-rn1p76"],
+  "reference_condition": "ctt-cell",
+  "pattern_seeds": [1400, 1401, 1402],
+  "training_seeds": [42, 43],
+  "control_runs": ["resnet18-cifar10-lora-retrained-clustered-none-r4-train42", "resnet18-cifar10-lora-retrained-clustered-none-r4-train43"],
+  "results_root": "results"
+}

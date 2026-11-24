@@ -4587,6 +4587,216 @@ The full offline suite passes **170 tests**: 161 after the merge, plus nine new 
 - **Small samples:** 5 seeds per entry. No-repair SDs reach 7–9 pp at 14% faults.
 - **Scope:** ResNet-18 only. No TinyBERT, no LoRA, and no minimum-distance mapping.
 
+## Step 14b: LoRA on the Step 14a CTT bases, with and without BN recalibration
+
+**Answer.** On test accuracy, LoRA adds this much over BN recalibration of the same pattern:
+
+| Condition | Faults | LoRA on top of BN recalibration | LoRA alone | Accuracy after BN + LoRA |
+| --- | ---: | ---: | ---: | ---: |
+| +0.92 µA | 4.4% | +2.2 pp | +2.1 pp | 92.3% |
+| +1.29 µA | 8.0% | +2.7 pp | +2.9 pp | 91.9% |
+| +1.76 µA | 14.2% | +3.5 pp | +3.5 pp | 92.1% |
+
+All 6 of 6 pairs are positive in every cell. BN + LoRA ends 0.2–0.6 pp below LoRA on the
+fault-free base (92.49%).
+
+About 1.8 pp of each gain is what the same LoRA recipe also adds to the fault-free model
+(90.72% after BN recalibration → 92.49%). The fault-specific part is roughly **+0.4, +0.9 and
++1.8 pp**.
+
+**Purpose:** measure LoRA recovery at the provisional CTT fault rates of Step 14a, on the
+faulty base and on the BN-recalibrated faulty base. Then test whether each adapter still works
+on fault patterns it never saw.
+
+**Scope:**
+
+- **Setup:** ResNet-18 / CIFAR-10, the retrained (Step 11a) baseline, sorted mapping only.
+- **Conditions:** the three read-noise CTT conditions. Cell only stays an evaluation-only
+  reference from Step 14a.
+- **Provisional numbers:** the CTT 16-level rebuild and the read-noise values are provisional
+  pending Akshath's sign-off.
+- **Excluded:** TinyBERT.
+
+### Method
+
+- **Arms, per condition:**
+  1. **No repair** and **BN recalibration**: the saved Step 14a measurements, not rerun. Each
+     run's before-LoRA accuracy was checked to equal them exactly.
+  2. **LoRA on the faulty base** (`device-faulty`).
+  3. **LoRA on the BN-recalibrated faulty base** (`device-bn-faulty`): the base uses Step 14a's
+     saved recalibrated statistics for that pattern, and LoRA trains on top.
+  4. **Control:** LoRA on the fault-free retrained base. These are the Step 11c
+     `retrained-clustered` runs for training seeds 42 and 43, reused because the recipe is
+     identical. The analysis checks this field by field.
+- **Recipe:** unchanged Step 11c, through `recovery.run_recovery`.
+  - Rank 4, α 4, 145,780 adapter parameters.
+  - 5 epochs, batch 128, AdamW (lr 1e-3, wd 1e-4), clipping 1.0, cosine schedule.
+  - Selection on validation only, with epoch 0 (no adapter) allowed to win. Every run selected
+    epoch 4 or 5; epoch 0 never won.
+  - The base was verified frozen in every epoch.
+- **Design:** the first three of the five saved Step 14a patterns per condition (seeds
+  1400–1402) × 2 training seeds (42, 43) × 2 LoRA arms, giving **36 runs**.
+- **Transfer (evaluation only):** each faulty-base adapter is evaluated on the condition's other
+  two saved patterns, using the same base kind, giving **72 evaluations**.
+  - For BN + LoRA, the target base is that pattern's own BN recalibration. The adapter moves;
+    the unlabeled recalibration is redone for each pattern, as Step 14a did.
+  - **Transfer gap** = accuracy of the same arm trained on the target pattern (mean of both
+    seeds) − the transferred adapter's accuracy.
+- **Pairing:**
+  - A LoRA run is paired with BN recalibration of its own pattern.
+  - BN + LoRA − LoRA is paired by pattern and seed.
+  - "Damage left" is paired with the fault-free LoRA control of the same training seed.
+- **Variability:** sample SD over 3 patterns for the base arms, and over 6 pattern × seed runs
+  for the LoRA arms. This is not a confidence interval.
+
+### Results
+
+![Left: test accuracy by arm against read noise, including transferred adapters. Right: paired gain of LoRA and of BN recalibration plus LoRA over BN recalibration, with sign counts.](docs/figures/resnet18-cifar10-step14b-lora-controls.png)
+
+[Download the PDF figure](docs/figures/resnet18-cifar10-step14b-lora-controls.pdf).
+
+**Test accuracy (%), mean ± SD.**
+
+| Condition | Faults | No repair (n = 3) | BN recal. (n = 3) | LoRA (n = 6) | BN recal. + LoRA (n = 6) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| cell only (reference, patterns 1400–1402) | 1.33% | 90.08 ± 0.29 | 90.31 ± 0.22 | — | — |
+| +0.92 µA | 4.37% | 87.51 ± 2.16 | 90.07 ± 0.52 | 92.22 ± 0.07 | 92.28 ± 0.08 |
+| +1.29 µA | 7.95% | 83.27 ± 1.27 | 89.26 ± 0.57 | 92.16 ± 0.14 | 91.93 ± 0.23 |
+| +1.76 µA | 14.21% | 76.29 ± 5.41 | 88.55 ± 0.76 | 92.01 ± 0.10 | 92.09 ± 0.20 |
+
+Fault-free references:
+
+- 91.09% with no repair;
+- 90.72% after BN recalibration;
+- 92.49 ± 0.31% for LoRA on the fault-free base (92.27% for seed 42, 92.71% for seed 43).
+
+**Paired differences, test (pp): mean ± SD [min, max], positive / negative out of n.**
+
+| Condition | LoRA − BN recal. | BN + LoRA − BN recal. | BN + LoRA − LoRA | BN recal. − no repair |
+| --- | --- | --- | --- | --- |
+| +0.92 µA | +2.15 ± 0.51 [+1.64, +2.84], 6/0 | +2.21 ± 0.43 [+1.76, +2.76], 6/0 | +0.07 ± 0.14 [−0.15, +0.24], 4/2 | +2.56 ± 1.64, 3/0 |
+| +1.29 µA | +2.90 ± 0.53 [+2.22, +3.45], 6/0 | +2.67 ± 0.31 [+2.19, +2.92], 6/0 | −0.23 ± 0.28 [−0.58, +0.17], 1/5 | +5.99 ± 1.08, 3/0 |
+| +1.76 µA | +3.46 ± 0.72 [+2.53, +4.16], 6/0 | +3.54 ± 0.58 [+2.72, +4.24], 6/0 | +0.08 ± 0.26 [−0.24, +0.51], 4/2 | +12.26 ± 4.66, 3/0 |
+
+**Damage left (pp)** is accuracy minus the fault-free LoRA control of the same seed. Values are
+mean, then negative / n.
+
+| Condition | LoRA | BN + LoRA |
+| --- | --- | --- |
+| +0.92 µA | −0.27 (6/6) | −0.21 (3/6) |
+| +1.29 µA | −0.33 (6/6) | −0.56 (6/6) |
+| +1.76 µA | −0.48 (6/6) | −0.40 (6/6) |
+
+On validation the picture is the same:
+
+- LoRA − BN recalibration: +2.36, +2.89 and +3.58 pp.
+- BN + LoRA − BN recalibration: +2.26, +2.92 and +3.40 pp.
+- All pairs are positive.
+- BN + LoRA − LoRA: −0.10, +0.03 and −0.18 pp, with mixed signs.
+
+**Transfer to the two unseen patterns of the same condition, test.** Each cell is a mean over
+12 evaluations (6 adapters × 2 patterns). "vs BN recal." means against BN recalibration of the
+target pattern; "k/12" is the number positive.
+
+| Condition | Arm | Accuracy (%) | vs its own base (pp) | vs BN recal. (pp) | Transfer gap (pp) |
+| --- | --- | ---: | ---: | ---: | ---: |
+| +0.92 µA | LoRA | 85.38 ± 2.49 | −2.13 (2/12) | −4.69 (0/12) | 6.83 ± 2.51 |
+| +0.92 µA | BN + LoRA | 91.11 ± 0.26 | +1.05 (12/12) | +1.05 (12/12) | 1.17 ± 0.26 |
+| +1.29 µA | LoRA | 78.96 ± 6.38 | −4.30 (2/12) | −10.29 (0/12) | 13.19 ± 6.39 |
+| +1.29 µA | BN + LoRA | 90.08 ± 0.33 | +0.82 (11/12) | +0.82 (11/12) | 1.85 ± 0.38 |
+| +1.76 µA | LoRA | 70.92 ± 5.60 | −5.37 (2/12) | −17.63 (0/12) | 21.09 ± 5.65 |
+| +1.76 µA | BN + LoRA | 88.57 ± 0.84 | +0.01 (6/12) | +0.01 (6/12) | 3.53 ± 0.85 |
+
+For BN + LoRA, "its own base" is the BN-recalibrated target, so the two middle columns are equal.
+
+### Interpretation
+
+- **LoRA repairs all three conditions to about 92%,** above both the fault-free model (91.09%)
+  and BN recalibration. That holds with or without BN recalibration first.
+- **Part of the gain is not fault repair.** The same recipe lifts the fault-free model by
+  1.4–1.8 pp. Against that control, what LoRA cannot repair grows with the fault rate:
+  0.2–0.6 pp left.
+- **BN recalibration before LoRA does not change the trained result.** BN + LoRA − LoRA is within
+  ±0.25 pp, with mixed signs, at every condition.
+- **BN recalibration before LoRA does decide transfer:**
+  - A LoRA adapter trained on a faulty base without recalibration is pattern-specific. On an
+    unseen pattern it is worse than leaving that pattern unrepaired (10 of 12 below at each
+    condition) and far worse than recalibrating it. Most likely the adapter absorbs that
+    pattern's BatchNorm-statistic shift.
+  - With BN recalibration on both patterns, adapters transfer. They keep +1.0 and +0.8 pp over
+    BN recalibration at 0.92 and 1.29 µA, and break even at 1.76 µA. The transfer gap is
+    1.2–3.5 pp, against 7–21 pp without recalibration.
+- **Most of the transferable part is again the generic LoRA gain:** about 1.8 pp on the
+  fault-free model. Transferred BN + LoRA adapters are therefore below that level.
+- **Recalibration needs no labels.** In a deployment where the pattern is unknown at training
+  time, it is the part that must be redone per chip.
+
+### Commands and files
+
+```zsh
+/usr/bin/python3 -c 'import os, sys; os.setsid(); os.execvp(sys.argv[1], sys.argv[1:])' nohup caffeinate -i ./run_step14b.sh > results/step14b_lora.log 2>&1 < /dev/null &
+# run_step14b.sh calls:
+.venv/bin/python scripts/run_device_lora_matrix.py --config configs/resnet18_cifar10_lora14b_matrix.json
+# analysis (reads saved runs only):
+.venv/bin/python scripts/analyze_device_lora_controls.py --config configs/resnet18_cifar10_lora14b_controls.json
+```
+
+- **Run history:** one detached job on MPS, 17:08–22:00 UTC on 2026-11-24, 4.3 h in total.
+  - The estimate before launch was 3.2 h.
+  - 36 runs took 3.05 h. The median run took 270 s; one run took 1,288 s, most likely because
+    the machine was busy (its training is unaffected).
+  - 72 transfers took about 76 min, about 63 s each against the estimated 25 s.
+  - No failures or reruns.
+- **Verification passed:**
+  - 36 runs, with configurations, metrics, selection and checkpoint hashes rechecked;
+  - the base frozen every epoch;
+  - 2,610 source artifacts;
+  - unchanged source code;
+  - 72 transfers, each using the selected checkpoint and an unchanged Step 14a base;
+  - in the analysis, the matrix re-verified, the control recipe checked, and the analysis
+    reproduced.
+- **New code:**
+  - `src/fault_lora/training/device_bases.py` (the two device base kinds);
+  - `src/fault_lora/training/device_recovery_matrix.py` (matrix and transfers);
+  - `src/fault_lora/evaluation/device_lora_controls.py` (analysis and figure);
+  - `scripts/run_device_lora_matrix.py` and `scripts/analyze_device_lora_controls.py`;
+  - the two configs.
+- **Changed code:** `training/recovery.py` (dispatch hooks only; accepted-change entry added) and
+  the single-mapping fix in `device_fault_sweep.py` (accepted).
+- **Tests:** `tests/test_device_recovery.py` (3).
+  - An end-to-end tiny matrix on both base kinds with transfers and verification.
+  - Rejection of invalid matrices: non-device base kinds, same-pattern, out-of-range or
+    duplicate transfers, unknown patterns and mismatched audits.
+  - The analysis: pairing, sign counts, transfer gap and controls.
+
+| Artifact | Purpose |
+| --- | --- |
+| `results/resnet18-cifar10-lora14b-matrix/summary.json`, `.csv` | One row per run: before/after accuracy and loss on both splits, selected epoch, time. |
+| `…/transfers.json` | Every transfer, with and without the adapter. |
+| `…/verification.json`, `manifest.json`, `source_sha256.json` | Checks, inputs and code hashes. |
+| `results/resnet18-cifar10-lora14b-<base kind>-<pattern>-r4-train<seed>/` | Per-run metrics and training history. |
+| `results/resnet18-cifar10-lora14b-controls/analysis.json`, `conditions.csv` | All arms, paired differences, transfers and controls, both splits. |
+| `…/lora14b_controls.png` / `.pdf` | The figure above; byte-identical copies in `docs/figures/`. |
+| `checkpoints/resnet18-cifar10-lora14b-*/` | Selected adapters. |
+
+The full offline suite passes **173 tests**.
+
+### Limitations
+
+- **Provisional device numbers:** the CTT 16-level rebuild and the read-noise values await
+  Akshath's sign-off.
+- **b = 4 is an assumption** (density and area, not capacity), as in Step 14a.
+- **Small samples:** 3 patterns × 2 training seeds per arm. Base arms rest on 3 patterns; the
+  no-repair SD at 1.76 µA is 5.4 pp.
+- **The control does not match the arms exactly.** The fault-free LoRA control trains without BN
+  recalibration and has 2 seeds. The "fault-specific" split of the gain subtracts it from BN
+  recalibration of the fault-free model (90.72%) and is approximate.
+- **Transfer stays within one condition and one base kind.** There is no transfer across
+  conditions or from fault-free adapters.
+- **Recipe fixed at Step 11c:** rank 4 only, no rank or placement sweep.
+- **Scope:** ResNet-18 only (no TinyBERT), sorted mapping only, and the cell-only condition was
+  not trained.
+
 ## Next steps
 
 9. **Remaining ResNet-18 comparisons:** Step 9b covered matched clean and
@@ -4613,8 +4823,10 @@ The full offline suite passes **170 tests**: 161 after the merge, plus nine new 
     cluster-to-level mappings on ResNet-18 with no repair and BN
     recalibration. Step 14a unified the fault path with Akshath's device
     model and evaluated four provisional CTT conditions on ResNet-18.
+    Step 14b ran LoRA at the three read-noise conditions, with and without
+    BN recalibration, plus transfer to unseen patterns.
     Still open: Akshath's sign-off on the CTT rebuild, minimum-distance
-    mappings, TinyBERT, and LoRA at these rates.
+    mappings, and TinyBERT at these rates.
 
 Training, validation, and test data will remain separate. Future experiments
 must document assumptions and save configurations, seeds, fault patterns,
