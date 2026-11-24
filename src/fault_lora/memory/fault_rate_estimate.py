@@ -78,18 +78,21 @@ def cells_needed(num_weights, clusters, bits_per_cell):
 
 def gaussian_level_errors(bits_per_cell, sigma_over_window, *, level0_safe=False):
     """Per-level probabilities of reading one level down/up, and of 2+ level jumps."""
+    from fault_lora.memory.device_models import gaussian_window_model, protect_level0
+
     if not sigma_over_window > 0:
         raise ValueError("sigma_over_window must be positive")
     levels = 2 ** bits_per_cell
     spacing = 1 / (levels - 1)
-    one = q_function(spacing / (2 * sigma_over_window))
+    model = gaussian_window_model(levels, sigma_over_window)  # the one source of the one-level probabilities
+    if level0_safe:
+        model = protect_level0(model)
     two = q_function(3 * spacing / (2 * sigma_over_window))
-    down = [0.0 if level == 0 else one for level in range(levels)]
-    up = [0.0 if level == levels - 1 else one for level in range(levels)]
+    down, up = list(model.p_down), list(model.p_up)
     down2 = [0.0 if level < 2 else two for level in range(levels)]
     up2 = [0.0 if level > levels - 3 else two for level in range(levels)]
     if level0_safe:
-        down[0] = up[0] = down2[0] = up2[0] = 0.0
+        down2[0] = up2[0] = 0.0
     return {"levels": levels, "spacing_over_window": spacing, "down": down, "up": up,
             "fault": [d + u for d, u in zip(down, up)], "two_level_jump": [d + u for d, u in zip(down2, up2)]}
 
@@ -359,19 +362,52 @@ def resolve_settings(config, args):
         raise ValueError("Unknown --model or --budget-meaning")
     if not settings["budget_mb"] > 0 or any(not mb > 0 for mb in settings["compare_budgets_mb"]):
         raise ValueError("Budgets must be positive")
+    device = getattr(args, "device", None)
+    if sum(value is not None for value in (args.sigma_over_window, args.level_error_table, device)) > 1:
+        raise ValueError("Give at most one of --sigma-over-window, --level-error-table, --device")
     if args.level_error_table:
-        if args.sigma_over_window is not None:
-            raise ValueError("Give either --sigma-over-window or --level-error-table, not both")
         table = json.loads(Path(args.level_error_table).read_text())
         if not table.get("source"):
             raise ValueError("A level error table must name its source")
         settings["level_error_table"] = table
+    if device is not None:
+        if settings["level0_safe"]:
+            raise ValueError("--level0-safe applies to the Gaussian model only; measured devices model L0 physically")
+        options = {"read_noise_ua": args.read_noise_ua, "l0_gap_ua": args.l0_gap_ua, "sigma_prog_ua": args.sigma_prog_ua, "sigma_mode": args.sigma_mode}
+        settings["device"] = {"device": device, **options}
+        settings["level_error_table"] = device_level_table(device, **options)
+    elif any(value not in (None, 0.0, "flat") for value in (getattr(args, "read_noise_ua", None), getattr(args, "l0_gap_ua", None),
+                                                           getattr(args, "sigma_prog_ua", None), getattr(args, "sigma_mode", None))):
+        raise ValueError("CTT options need --device")
     return settings
+
+
+def device_level_table(device, **options):
+    """Per-b level error table from fault_lora.memory.device_models (the one source of device probabilities).
+
+    A level count the device data do not cover (e.g. 16-level RRAM/FeFET) is listed as unavailable.
+    """
+    from fault_lora.memory.device_models import device_model
+
+    table = {"source": f"fault_lora.memory.device_models.device_model({device!r}, ...)", "device": device, "options": options,
+             "bits_per_cell": {}, "unavailable": {}}
+    for b in BITS_PER_CELL:
+        try:
+            model = device_model(device, 2 ** b, **options)
+        except ValueError as error:
+            table["unavailable"][str(b)] = str(error)
+            continue
+        table["bits_per_cell"][str(b)] = {"down": list(model.p_down), "up": list(model.p_up), "model": model.name, "parameters": model.parameters}
+    return table
 
 
 def default_run_id(settings):
     name = settings["model"] if settings["model"] != "custom" else f"custom-n{settings['num_weights']}"
-    return f"fault-rate-estimate-{name}-{settings['budget_mb']:g}mb"
+    suffix = ""
+    if settings.get("device"):
+        spec = settings["device"]
+        suffix = f"-{spec['device']}" + (f"-rn{spec['read_noise_ua']:g}ua" if spec["read_noise_ua"] else "")
+    return f"fault-rate-estimate-{name}-{settings['budget_mb']:g}mb{suffix}"
 
 
 def main(project_root, argv=None):
@@ -387,6 +423,12 @@ def main(project_root, argv=None):
     parser.add_argument("--sigma-over-window", type=float, help="Read sigma / full read window. Omit for a sensitivity sweep.")
     parser.add_argument("--level0-safe", action="store_true", help="Treat level 0 as fault-free.")
     parser.add_argument("--level-error-table", help="JSON with per-level down/up probabilities per b, and its source.")
+    parser.add_argument("--device", choices=("ctt_maxnvm2019", "ctt_dac2018", "rram_msxfi", "fefet_msxfi"),
+                        help="Per-level probabilities from fault_lora.memory.device_models for each b.")
+    parser.add_argument("--read-noise-ua", type=float, default=0.0, help="CTT only: read-circuit spread added in quadrature (uA).")
+    parser.add_argument("--l0-gap-ua", type=float, default=None, help="CTT only: gap between L0 and L1 (default: measured).")
+    parser.add_argument("--sigma-prog-ua", type=float, default=None, help="CTT only: one spread for all programmed levels.")
+    parser.add_argument("--sigma-mode", choices=("flat", "interpolated"), default="flat", help="CTT only.")
     parser.add_argument("--run-id")
     args = parser.parse_args(argv)
     root = Path(project_root)
@@ -408,5 +450,6 @@ def main(project_root, argv=None):
     text = render(report)
     (results / "report.txt").write_text(text + "\n")
     print(text)
-    print(f"\nWrote {results.relative_to(root)}/report.json, budgets.csv, fault_probabilities.csv, report.txt")
+    shown = results.relative_to(root) if results.resolve().is_relative_to(root.resolve()) else results
+    print(f"\nWrote {shown}/report.json, budgets.csv, fault_probabilities.csv, report.txt")
     return report

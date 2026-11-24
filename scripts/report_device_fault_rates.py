@@ -19,9 +19,12 @@ def main():
     parser.add_argument("--l0-gap-ua", type=float, default=None, help="CTT only: gap between L0 and L1")
     parser.add_argument("--sigma-prog-ua", type=float, default=None, help="CTT only: one spread for all programmed levels")
     parser.add_argument("--sigma-mode", choices=("flat", "interpolated"), default="flat")
+    parser.add_argument("--sigma-over-window", type=float, default=None, help="gaussian_window only: read sigma / read window")
+    parser.add_argument("--level0-safe", action="store_true", help="gaussian_window only: level 0 never faults")
     args = parser.parse_args()
     model = device_model(args.device, args.levels, read_noise_ua=args.read_noise_ua, l0_gap_ua=args.l0_gap_ua,
-                         sigma_prog_ua=args.sigma_prog_ua, sigma_mode=args.sigma_mode)
+                         sigma_prog_ua=args.sigma_prog_ua, sigma_mode=args.sigma_mode, sigma_over_window=args.sigma_over_window,
+                         level0_safe=args.level0_safe)
     means, sigmas = model.parameters.get("level_means_ua"), model.parameters.get("level_sigmas_ua")
     print(model.name)
     print(f"{'level':>5} {'mean uA':>9} {'sigma uA':>9} {'p(down)':>10} {'p(up)':>10} {'p(fault)':>10}")

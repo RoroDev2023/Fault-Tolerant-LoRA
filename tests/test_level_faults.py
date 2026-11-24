@@ -23,6 +23,8 @@ from fault_lora.memory.level_faults import (apply_level_fault_pattern, frequent_
                                             mapping_report, per_level_z_scores, remap_encoding, summarize_level_fault_pattern)
 from test_lora_matrix import TinyCIFAR
 
+ROOT = Path(__file__).resolve().parents[1]
+
 
 def synthetic_encoding(cells=64000, seed=0):
     """One 16-level tensor with a peaked level histogram (most frequent index 9)."""
@@ -190,7 +192,7 @@ class LevelFaultSweepTests(unittest.TestCase):
                 if record["level0_safe"]:
                     self.assertTrue(audit["checks"]["protected_level0_never_faults"]["passed"])
                 pattern = torch.load(root / record["pattern"], weights_only=True)
-                self.assertEqual(pattern["kind"], "static_level_dependent_adjacent_levels_v1")
+                self.assertEqual(pattern["kind"], "static_adjacent_physical_levels_device_v1")
             summary = aggregate(records, reference, config)
             group = next(g for g in summary["groups"] if g["sigma_over_window"] == 0.05 and g["condition_id"] == "frequent-l0safe")
             pairs = [100 * (by_id[f"sw0p05-frequent-l0safe-seed{s}"]["no_repair"]["test"]["accuracy"] - by_id[f"sw0p05-sorted-seed{s}"]["no_repair"]["test"]["accuracy"]) for s in (5, 6)]
@@ -242,6 +244,89 @@ class WeightErrorDiagnosticTests(unittest.TestCase):
         self.assertEqual(errors["cluster_distance_histogram"].get(2, 0), between)
         self.assertEqual(errors["cluster_distance_histogram"].get(9, 0), level1_down)
         self.assertGreater(between, 0)
+
+
+def legacy_copy(pattern, probabilities):
+    """The Step 13b (legacy-kind) layout of a pattern sampled by the shared generator."""
+    legacy = {key: value for key, value in pattern.items() if key not in ("kind", "fault_model", "boundary_behavior")}
+    legacy.update({"kind": "static_level_dependent_adjacent_levels_v1", "level_down_probabilities": list(probabilities["down"]),
+                   "level_up_probabilities": list(probabilities["up"]),
+                   "probability_model": {key: value for key, value in probabilities.items() if key not in ("down", "up")}})
+    return legacy
+
+
+class UnifiedPathTests(unittest.TestCase):
+    def test_gaussian_model_lives_in_device_models_and_level0_protection_is_gaussian_only(self):
+        from fault_lora.memory.device_models import ctt_model, device_model, gaussian_window_model, protect_level0
+        model = device_model("gaussian_window", 16, sigma_over_window=.02)
+        self.assertEqual(model.p_down, gaussian_window_model(16, .02).p_down)
+        self.assertEqual(list(model.p_down), gaussian_level_errors(4, .02)["down"])
+        safe = device_model("gaussian_window", 16, sigma_over_window=.02, level0_safe=True)
+        self.assertEqual((safe.p_up[0], safe.p_down[1]), (0.0, model.p_down[1]))
+        self.assertEqual(safe, protect_level0(model))
+        self.assertEqual(list(safe.p_up), gaussian_level_probabilities(.02, level0_safe=True)["up"])
+        with self.assertRaises(ValueError):
+            protect_level0(ctt_model(16))
+        for kwargs in ({"level0_safe": True}, {"sigma_over_window": .02}):
+            with self.subTest(kwargs=kwargs), self.assertRaises(ValueError):
+                device_model("ctt_maxnvm2019", 16, **kwargs)
+        with self.assertRaises(ValueError):
+            device_model("gaussian_window", 16)
+
+    def test_legacy_kind_is_read_by_the_shared_validator_and_matches_the_device_kind(self):
+        from fault_lora.memory.faults import apply_fault_pattern, summarize_fault_pattern
+        encoding = synthetic_encoding(8000)
+        probabilities = gaussian_level_probabilities(.04, level0_safe=True)
+        pattern = generate_level_fault_pattern(encoding, probabilities, seed=11)
+        legacy = legacy_copy(pattern, probabilities)
+        self.assertEqual(summarize_level_fault_pattern(encoding, legacy), summarize_level_fault_pattern(encoding, pattern))
+        for name, value in apply_fault_pattern(encoding, legacy).items():
+            self.assertTrue(torch.equal(value, apply_level_fault_pattern(encoding, pattern)[name]))
+        self.assertEqual(summarize_fault_pattern(encoding, legacy)["actual_corrupted_cells"], summarize_fault_pattern(encoding, pattern)["actual_corrupted_cells"])
+        audit_pattern(encoding, remap_encoding(encoding, "frequent-at-0"), legacy, legacy, apply_fault_pattern(encoding, legacy), LevelFaultSweepConfig())
+        uniform = copy.deepcopy(legacy)
+        uniform["kind"] = "static_adjacent_physical_levels_v1"
+        with self.assertRaises(ValueError):
+            summarize_level_fault_pattern(encoding, uniform)
+
+    def test_ctt_patterns_pass_the_generalized_audit(self):
+        from fault_lora.memory.device_models import ctt_model
+        from fault_lora.evaluation.level_fault_audit import audit_level_pattern
+        encoding = synthetic_encoding(64000)
+        pattern = generate_level_fault_pattern(encoding, ctt_model(16, read_noise_ua=1.29), seed=3)
+        state = apply_level_fault_pattern(encoding, pattern)
+        summary, checks = audit_level_pattern(encoding, remap_encoding(encoding, "frequent-at-0"), pattern, copy.deepcopy(pattern), state, z_threshold=5.0)
+        self.assertEqual(checks["level0_transitions"]["count"], 0)   # L0 is protected physically (~1e-11 here), not by a flag
+        self.assertGreater(summary["actual_corrupted_cells"], 0)
+
+    @unittest.skipUnless((ROOT / "results/resnet18-cifar10-level-faults-seed1300/verification.json").exists(), "saved Step 13b run not present")
+    def test_wrappers_reproduce_the_saved_step13b_encodings_and_transitions(self):
+        from fault_lora.evaluation.clustered_baseline import sha256_file
+        manifest = json.loads((ROOT / "results/resnet18-cifar10-level-faults-seed1300/manifest.json").read_text())
+        source = torch.load(ROOT / "checkpoints/resnet18-cifar10-codebook-finetune-k16-seed42/codebook-bnstats/encoding.pt", weights_only=False)
+        encodings = {}
+        for mapping, item in manifest["encodings"].items():
+            saved = torch.load(ROOT / item["path"], weights_only=False)
+            rebuilt = remap_encoding(source, mapping)
+            self.assertEqual(encoding_fingerprint(rebuilt), item["fingerprint"])
+            self.assertEqual(set(rebuilt), set(saved))
+            self.assertEqual(rebuilt["physical_mapping"], saved["physical_mapping"])
+            for name, record in saved["clustered_tensors"].items():
+                for key in ("codebook", "indices", "index_to_level", "level_to_index"):
+                    self.assertTrue(torch.equal(rebuilt["clustered_tensors"][name][key], record[key]))
+                    self.assertEqual(rebuilt["clustered_tensors"][name][key].dtype, record[key].dtype)
+            encodings[mapping] = rebuilt
+        records = json.loads((ROOT / "results/resnet18-cifar10-level-faults-seed1300/measurements.json").read_text())
+        probabilities = json.loads((ROOT / "results/resnet18-cifar10-level-faults-seed1300/probabilities.json").read_text())
+        for record in [r for r in records if r["seed"] == 1300]:   # every sigma x condition once
+            saved = torch.load(ROOT / record["pattern"], weights_only=True)
+            self.assertEqual(sha256_file(ROOT / record["pattern"]), record["pattern_sha256"])
+            self.assertEqual(saved["kind"], "static_level_dependent_adjacent_levels_v1")
+            entry = probabilities[record["record_id"].split("-")[0]][record["condition_id"]]
+            regenerated = generate_level_fault_pattern(encodings[record["mapping"]], entry, seed=record["seed"])
+            self.assertTrue(patterns_equal(regenerated, saved), record["record_id"])
+            counts = {k: v for k, v in summarize_level_fault_pattern(encodings[record["mapping"]], saved).items() if k != "layers"}
+            self.assertEqual(json.loads(json.dumps(counts)), record["counts"])
 
 
 if __name__ == "__main__":

@@ -28,6 +28,9 @@ Data sources (all values are per-level means and spreads of the read signal):
   2, 4 and 8 levels. RRAM is Gaussian in normalized conductance; FeFET is gamma
   in amperes. Threshold rules follow msxFI.
 
+* Generic ``gaussian_window`` (Step 13a): evenly spaced levels, one sigma
+  given as a fraction of the read window; no measured data.
+
 Only the cell spread is modeled. Whether the read circuit (current-to-voltage
 converter, sense amplifier) adds spread is unknown for the msxFI files and not
 included in the chip data; ``read_noise_ua`` adds it explicitly for CTT.
@@ -284,11 +287,53 @@ def msxfi_model(technology, num_levels):
     return _model_from_levels(f"{technology}_msxfi_{num_levels}lvl", list(table[num_levels]), below, above, threshold, parameters)
 
 
-DEVICES = ("ctt_maxnvm2019", "ctt_dac2018", "rram_msxfi", "fefet_msxfi")
+def gaussian_window_model(num_levels, sigma_over_window):
+    """Generic Gaussian cell (Step 13a): L levels evenly spaced across one read window, one sigma for all.
+
+    Thresholds sit halfway between neighbours, so each existing neighbour is read
+    with probability Q(Delta / (2 sigma)), Delta = window / (L - 1). No measured
+    data; sigma_over_window is an assumption or a sensitivity axis.
+    """
+    if isinstance(num_levels, bool) or not isinstance(num_levels, int) or not 2 <= num_levels <= 256:
+        raise ValueError("num_levels must be an integer from 2 to 256")
+    if isinstance(sigma_over_window, bool) or not isinstance(sigma_over_window, (int, float)) or not sigma_over_window > 0:
+        raise ValueError("sigma_over_window must be positive")
+    spacing = 1 / (num_levels - 1)
+    one = 0.5 * math.erfc((spacing / (2 * sigma_over_window)) / math.sqrt(2))
+    p_down = tuple(0.0 if level == 0 else one for level in range(num_levels))
+    p_up = tuple(0.0 if level == num_levels - 1 else one for level in range(num_levels))
+    parameters = {"technology": "generic", "signal": "normalized read signal (window = 1)", "sigma_over_window": sigma_over_window,
+                  "threshold_rule": "midpoint", "level_spacing_over_window": spacing, "level0_safe": False, "source": "Step 13a Gaussian assumption"}
+    model = LevelFaultModel(f"gaussian_window_{num_levels}lvl_s{sigma_over_window:g}", p_down, p_up, parameters)
+    model.validate()
+    return model
 
 
-def device_model(device, num_levels, *, read_noise_ua=0.0, l0_gap_ua=None, sigma_prog_ua=None, sigma_mode="flat"):
+def protect_level0(model):
+    """Level 0 is never misread (Gaussian model only); level 1 keeps its chance of being read as level 0."""
+    if model.parameters.get("technology") != "generic":
+        raise ValueError("level-0 protection is a Gaussian-model transform; measured devices model L0 physically")
+    protected = LevelFaultModel(model.name + "_l0safe", (0.0,) + tuple(model.p_down[1:]), (0.0,) + tuple(model.p_up[1:]),
+                                {**model.parameters, "level0_safe": True})
+    protected.validate()
+    return protected
+
+
+DEVICES = ("ctt_maxnvm2019", "ctt_dac2018", "rram_msxfi", "fefet_msxfi", "gaussian_window")
+
+
+def device_model(device, num_levels, *, read_noise_ua=0.0, l0_gap_ua=None, sigma_prog_ua=None, sigma_mode="flat",
+                 sigma_over_window=None, level0_safe=False):
     """Build a named device's fault model for ``num_levels`` levels."""
+    if device == "gaussian_window":
+        if read_noise_ua or l0_gap_ua is not None or sigma_prog_ua is not None or sigma_mode != "flat":
+            raise ValueError("Read noise, L0 gap and sigma overrides apply to CTT devices only")
+        if sigma_over_window is None:
+            raise ValueError("gaussian_window needs sigma_over_window")
+        model = gaussian_window_model(num_levels, sigma_over_window)
+        return protect_level0(model) if level0_safe else model
+    if sigma_over_window is not None or level0_safe:
+        raise ValueError("sigma_over_window and level0_safe apply to the gaussian_window model only")
     if device.startswith("ctt_"):
         return ctt_model(num_levels, chip=device[4:], l0_gap_ua=l0_gap_ua, sigma_prog_ua=sigma_prog_ua,
                          sigma_mode=sigma_mode, read_noise_ua=read_noise_ua)

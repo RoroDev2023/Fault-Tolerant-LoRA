@@ -154,5 +154,68 @@ class FaultRateReportTests(unittest.TestCase):
                     self.run_main(root, *bad, "--run-id", "bad")
 
 
+class DeviceOptionTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = root = Path(directory.name)
+        (root / "configs").mkdir()
+        (root / "scripts").mkdir()
+        (root / "src/fault_lora/memory").mkdir(parents=True)
+        for name in ("scripts/estimate_fault_rate.py", "src/fault_lora/memory/fault_rate_estimate.py", "src/fault_lora/memory/device_budget.py", "src/fault_lora/memory/device_models.py"):
+            (root / name).write_text((ROOT / name).read_text())
+        torch.save(tiny_encoding({"a.weight": [15, 14, 8, 8, 8, 9, 1, 2], "b.weight": [0, 1, 2, 3, 7, 7]}), root / "enc.pt")
+        config = json.loads((ROOT / "configs/fault_rate_estimate.json").read_text())
+        config["encodings"] = {name: "enc.pt" for name in config["encodings"]}
+        (root / "configs/fault_rate_estimate.json").write_text(json.dumps(config))
+
+    def run_main(self, *args):
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            report = main(self.root, ["--config", "configs/fault_rate_estimate.json", *args])
+        return report, out.getvalue()
+
+    def test_device_tables_come_from_device_models(self):
+        from fault_lora.memory.device_models import ctt_model
+        report, _ = self.run_main("--model", "resnet18", "--device", "ctt_maxnvm2019", "--read-noise-ua", "0.92")
+        rows = {row["bits_per_cell"]: row for row in report["budget_independent"]["fault_probabilities"]}
+        self.assertEqual(set(rows), {1, 2, 3, 4})
+        expected = ctt_model(16, read_noise_ua=0.92)
+        self.assertEqual(rows[4]["down"], list(expected.p_down))
+        self.assertAlmostEqual(rows[4]["average_fault_uniform"], sum(expected.fault_probability) / 16)
+        self.assertEqual(report["run_id"], "fault-rate-estimate-resnet18-128mb-ctt_maxnvm2019-rn0.92ua")
+        rram, _ = self.run_main("--model", "resnet18", "--device", "rram_msxfi")
+        self.assertEqual({row["bits_per_cell"] for row in rram["budget_independent"]["fault_probabilities"]}, {1, 2, 3})
+        self.assertIn("4", rram["inputs"]["level_error_table"]["unavailable"])
+        for bad in (["--device", "ctt_maxnvm2019", "--level0-safe"], ["--device", "ctt_maxnvm2019", "--sigma-over-window", "0.01"], ["--read-noise-ua", "0.9"]):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                self.run_main("--model", "resnet18", "--run-id", "bad", *bad)
+
+    def test_results_outside_the_repository_are_written_and_reported(self):
+        outside = tempfile.TemporaryDirectory()
+        self.addCleanup(outside.cleanup)
+        config = json.loads((self.root / "configs/fault_rate_estimate.json").read_text())
+        config["results_root"] = outside.name
+        (self.root / "configs/outside.json").write_text(json.dumps(config))
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            main(self.root, ["--config", "configs/outside.json", "--model", "resnet18", "--run-id", "elsewhere"])
+        self.assertTrue((Path(outside.name) / "elsewhere/report.json").exists())
+        self.assertIn(str(Path(outside.name) / "elsewhere"), out.getvalue())
+
+    def test_budget_table_selects_fewest_bits_and_reports_forced_b4(self):
+        from fault_lora.memory.device_budget import main as budget_main
+        from fault_lora.memory.device_models import ctt_model
+        with contextlib.redirect_stdout(io.StringIO()):
+            rows = budget_main(self.root, ["--model", "resnet18", "--budget-mb", "0.000004", "128", "--read-noise-ua", "0", "1.29", "--run-id", "budget"])
+        self.assertEqual(len(rows), 4)
+        tiny, large = rows[0], rows[1]
+        self.assertEqual(tiny["bits_per_cell_that_fit"]["slc-area"], [2, 3, 4])   # 14 weights x 4 bits; 0.000004 MB ~ 33.5 one-bit cells
+        self.assertEqual(tiny["fewest_bits_per_cell_that_fit"], 2)
+        self.assertEqual(large["fewest_bits_per_cell_that_fit"], 1)
+        self.assertEqual(large["at_forced"]["per_level_fault"], list(ctt_model(16).fault_probability))
+        self.assertEqual(rows[3]["at_forced"]["per_level_fault"], list(ctt_model(16, read_noise_ua=1.29).fault_probability))
+        for name in ("summary.json", "summary.csv", "summary.md"):
+            self.assertTrue((self.root / "results/budget" / name).stat().st_size > 0)
+
+
 if __name__ == "__main__":
     unittest.main()

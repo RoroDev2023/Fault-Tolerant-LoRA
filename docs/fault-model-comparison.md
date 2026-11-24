@@ -5,6 +5,16 @@ merged with `origin/level-dependent-faults` (`d1c39e4`, Akshath's device fault m
 Nothing has been refactored yet. This note records what was checked, how the two
 level-dependent models differ, and a proposal for making them one pipeline.
 
+**Status (2026-11-24): implemented**, with the decisions on section 7:
+
+- The unification in section 5 is in place.
+  - The 13b runner was not rewritten around a `fault_model` block (item 7). Instead it uses the
+    shared path, and the new sibling runner `evaluation/device_fault_sweep.py` takes device
+    conditions (Step 14a).
+- One set of accepted-change entries, from the old to the final hashes, covers the four shared
+  files and the three Step 13a/13b files the refactor touched.
+- Everything is recorded in the README, Step 14a.
+
 ## 1. Merge and verification
 
 - **Merge:** clean. Only `README.md` auto-merged, and it reads sensibly: Akshath's notes are

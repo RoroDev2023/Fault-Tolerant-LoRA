@@ -7,7 +7,11 @@ Two pattern kinds share one sparse-transition format:
   simplification, not a calibrated eNVM model.
 * ``static_adjacent_physical_levels_device_v1``: each cell's chance of being
   read one level down or up depends on the level it stores, taken from a
-  ``LevelFaultModel`` (see ``fault_lora.memory.device_models``).
+  ``LevelFaultModel`` (see ``fault_lora.memory.device_models``). This is the one
+  kind written for every new level-dependent pattern.
+* ``static_level_dependent_adjacent_levels_v1`` (legacy, read-only): Step 13b
+  patterns, sampled by the same rule; their saved per-level probabilities are
+  read as a ``LevelFaultModel``.
 
 Applying a pattern always starts from its baseline.
 """
@@ -25,6 +29,20 @@ from fault_lora.memory.device_models import LevelFaultModel
 
 KIND = "static_adjacent_physical_levels_v1"
 DEVICE_KIND = "static_adjacent_physical_levels_device_v1"
+LEGACY_LEVEL_KIND = "static_level_dependent_adjacent_levels_v1"
+
+
+def pattern_fault_model(pattern):
+    """The LevelFaultModel of a level-dependent pattern (device or legacy Step 13b kind); None for uniform."""
+    if pattern["kind"] == DEVICE_KIND:
+        return LevelFaultModel.from_dict(pattern["fault_model"])
+    if pattern["kind"] == LEGACY_LEVEL_KIND:
+        settings = pattern["probability_model"]
+        model = LevelFaultModel(f"legacy_step13b_{settings.get('model', 'gaussian')}", tuple(float(v) for v in pattern["level_down_probabilities"]),
+                                tuple(float(v) for v in pattern["level_up_probabilities"]), dict(settings))
+        model.validate()
+        return model
+    return None
 
 
 def validate_parameters(probability, seed):
@@ -161,14 +179,14 @@ def generate_device_fault_pattern(encoding, model, *, seed=42, tensor_names=None
 
 def summarize_fault_pattern(encoding, pattern):
     """Validate exact transitions and compute counts from the saved pattern."""
-    if pattern["format_version"] != 1 or pattern["kind"] not in (KIND, DEVICE_KIND):
+    if pattern["format_version"] != 1 or pattern["kind"] not in (KIND, DEVICE_KIND, LEGACY_LEVEL_KIND):
         raise ValueError("Unsupported fault pattern format")
     model = None
     if pattern["kind"] == KIND:
         validate_parameters(pattern["fault_probability"], pattern["seed"])
     else:
         validate_parameters(0.0, pattern["seed"])
-        model = LevelFaultModel.from_dict(pattern["fault_model"])
+        model = pattern_fault_model(pattern)
     if pattern["source_fingerprint"] != encoding_fingerprint(encoding):
         raise ValueError("Pattern belongs to a different uncorrupted encoding")
     names = pattern["tensor_order"]

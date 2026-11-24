@@ -40,6 +40,9 @@ class FaultConfig:
     l0_gap_ua: float = None
     sigma_prog_ua: float = None
     sigma_mode: str = "flat"
+    # gaussian_window device only (Step 13a model): sigma / read window, and the level-0 transform.
+    sigma_over_window: float = None
+    level0_safe: bool = False
 
     def validate(self):
         if self.fault_model == "uniform":
@@ -48,7 +51,9 @@ class FaultConfig:
             validate_parameters(0.0, self.seed)
             if self.device not in DEVICES:
                 raise ValueError(f"device must be one of {DEVICES}")
-            for name in ("read_noise_ua", "l0_gap_ua", "sigma_prog_ua"):
+            if not isinstance(self.level0_safe, bool):
+                raise ValueError("level0_safe must be a boolean")
+            for name in ("read_noise_ua", "l0_gap_ua", "sigma_prog_ua", "sigma_over_window"):
                 value = getattr(self, name)
                 if value is not None and (isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value)):
                     raise ValueError(f"{name} must be a finite number")
@@ -97,7 +102,8 @@ def make_pattern(encoding, config):
     if len(level_counts) != 1:
         raise ValueError(f"A device fault model needs one level count across clustered tensors, found {sorted(level_counts)}")
     model = device_model(config.device, level_counts.pop(), read_noise_ua=config.read_noise_ua, l0_gap_ua=config.l0_gap_ua,
-                         sigma_prog_ua=config.sigma_prog_ua, sigma_mode=config.sigma_mode)
+                         sigma_prog_ua=config.sigma_prog_ua, sigma_mode=config.sigma_mode, sigma_over_window=config.sigma_over_window,
+                         level0_safe=config.level0_safe)
     return generate_device_fault_pattern(encoding, model, seed=config.seed)
 
 

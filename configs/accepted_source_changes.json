@@ -102,5 +102,61 @@
     "date": "2026-10-29",
     "commit": "64a5a20",
     "reason": "Step 12c (2026-10-29): dispatch-only hooks. The base kinds retrained-clustered and retrained-faulty are passed to the new training/tinybert_retrained_recovery.py; an adapter placement hook (attach_adapters) and saved-configuration loader (recovery_config) let Step 12c configurations, which add adapter_placement, use the same run, reload, transfer, and verification code. For every earlier configuration (no adapter_placement field, base kinds clean/clustered/faulty) training, evaluation, adapters, and results are unchanged. Recorded by the Step 12 regression run, Step 12a, and Step 12b."
+  },
+  {
+    "path": "src/fault_lora/memory/faults.py",
+    "old_sha256": "c567dceae282826ec65514fd98efe2ad51e5a3c591b3854fa6877033cbbd4ea2",
+    "new_sha256": "141974761a797cb12b202ba315e8aa05d59d28fe9305097897fa1fa4c0be0921",
+    "date": "2026-11-24",
+    "commit": "3362f7b",
+    "reason": "Merge of origin/level-dependent-faults (d1c39e4, Akshath's device fault model) into the Steps 1-13b line, plus the 2026-11-24 unification (docs/fault-model-comparison.md section 5): device_models.LevelFaultModel is the one source of per-level probabilities, faults.generate_device_fault_pattern the one sampler and static_adjacent_physical_levels_device_v1 the one kind for new patterns, faults.summarize/apply the one validator (the Step 13b kind stays readable as a legacy kind), clustering.with_level_order + most_common_at_level0 the one mapping. Adds the device pattern kind, generate_device_fault_pattern, the read-only legacy Step 13b kind and pattern_fault_model. The uniform kind, its sampling and its summaries are unchanged: the Step 5 and Step 7 uniform patterns regenerate byte-identically and all eight Step 6 checks reproduce the original report (2026-11-24)."
+  },
+  {
+    "path": "src/fault_lora/memory/clustering.py",
+    "old_sha256": "44708fafd9e3a8a9601eb7cb3c33c1cbc734f19a7a76d299596fb4b7a3a2e22c",
+    "new_sha256": "994c04efdd80939e3a77dc89f4fe336c4cf31690b7316bf59ab34f606bca9ec4",
+    "date": "2026-11-24",
+    "commit": "3362f7b",
+    "reason": "Merge of origin/level-dependent-faults (d1c39e4, Akshath's device fault model) into the Steps 1-13b line, plus the 2026-11-24 unification (docs/fault-model-comparison.md section 5): device_models.LevelFaultModel is the one source of per-level probabilities, faults.generate_device_fault_pattern the one sampler and static_adjacent_physical_levels_device_v1 the one kind for new patterns, faults.summarize/apply the one validator (the Step 13b kind stays readable as a legacy kind), clustering.with_level_order + most_common_at_level0 the one mapping. Adds with_level_order and most_common_at_level0 (now the one mapping implementation); existing functions unchanged."
+  },
+  {
+    "path": "src/fault_lora/evaluation/fault_simulation.py",
+    "old_sha256": "aa9779abfdc8f49b71daeb809e12a090d920be564a18078d5672625233ef071e",
+    "new_sha256": "05c923e8b5a5d742082628bc4bb3caeb21a5119ffa75a781e9288ec1dcefab67",
+    "date": "2026-11-24",
+    "commit": "3362f7b",
+    "reason": "Merge of origin/level-dependent-faults (d1c39e4, Akshath's device fault model) into the Steps 1-13b line, plus the 2026-11-24 unification (docs/fault-model-comparison.md section 5): device_models.LevelFaultModel is the one source of per-level probabilities, faults.generate_device_fault_pattern the one sampler and static_adjacent_physical_levels_device_v1 the one kind for new patterns, faults.summarize/apply the one validator (the Step 13b kind stays readable as a legacy kind), clustering.with_level_order + most_common_at_level0 the one mapping. Step 5 gains fault_model='device' (device, CTT options, and the gaussian_window sigma_over_window / level0_safe); the uniform default path is unchanged and regenerates the saved Step 5 pattern byte-identically."
+  },
+  {
+    "path": "src/fault_lora/evaluation/fault_checks.py",
+    "old_sha256": "310395bd92d2bba5d940e8d6c4576d545921b83f7cdc8d7392d9815ae15f0372",
+    "new_sha256": "0782a01ec2dc34b8172710282cea55c96c5b1ecfe2a3b7674f92a2f0d740bea9",
+    "date": "2026-11-24",
+    "commit": "3362f7b",
+    "reason": "Merge of origin/level-dependent-faults (d1c39e4, Akshath's device fault model) into the Steps 1-13b line, plus the 2026-11-24 unification (docs/fault-model-comparison.md section 5): device_models.LevelFaultModel is the one source of per-level probabilities, faults.generate_device_fault_pattern the one sampler and static_adjacent_physical_levels_device_v1 the one kind for new patterns, faults.summarize/apply the one validator (the Step 13b kind stays readable as a legacy kind), clustering.with_level_order + most_common_at_level0 the one mapping. One added guard: the frozen Step 6 audit refuses non-uniform patterns; level-dependent patterns use evaluation/level_fault_audit.py instead."
+  },
+  {
+    "path": "src/fault_lora/memory/level_faults.py",
+    "old_sha256": "29492e0c86a757f83e1d82b710f56c27de348d3453f2568bd86d5391f3957a78",
+    "new_sha256": "209c50ffed5bd14ba071204657057b2f8755df2948287de31a22a439e6496d59",
+    "date": "2026-11-24",
+    "commit": "0a0db99",
+    "reason": "Merge of origin/level-dependent-faults (d1c39e4, Akshath's device fault model) into the Steps 1-13b line, plus the 2026-11-24 unification (docs/fault-model-comparison.md section 5): device_models.LevelFaultModel is the one source of per-level probabilities, faults.generate_device_fault_pattern the one sampler and static_adjacent_physical_levels_device_v1 the one kind for new patterns, faults.summarize/apply the one validator (the Step 13b kind stays readable as a legacy kind), clustering.with_level_order + most_common_at_level0 the one mapping. Step 13b functions become wrappers over the shared path; new patterns are written in the device kind. The wrappers reproduce the saved Step 13b encodings (fingerprints and tensors) and the saved transitions and counts exactly (tests/test_level_faults.py)."
+  },
+  {
+    "path": "src/fault_lora/evaluation/level_fault_sweep.py",
+    "old_sha256": "f10215f9e8f08edbbcd87cfc508d3eea55b707c3c9a3d5e60820700c774b7d8b",
+    "new_sha256": "d32d54cd8d70e1c3cfc94cfac5ba0019b6bd6532ecd133978627b2a2c01ffe38",
+    "date": "2026-11-24",
+    "commit": "0a0db99",
+    "reason": "Merge of origin/level-dependent-faults (d1c39e4, Akshath's device fault model) into the Steps 1-13b line, plus the 2026-11-24 unification (docs/fault-model-comparison.md section 5): device_models.LevelFaultModel is the one source of per-level probabilities, faults.generate_device_fault_pattern the one sampler and static_adjacent_physical_levels_device_v1 the one kind for new patterns, faults.summarize/apply the one validator (the Step 13b kind stays readable as a legacy kind), clustering.with_level_order + most_common_at_level0 the one mapping. audit_pattern delegates to the generalized evaluation/level_fault_audit.py; verify reads pattern settings from either kind. The saved Step 13b run re-verifies with this code."
+  },
+  {
+    "path": "src/fault_lora/memory/fault_rate_estimate.py",
+    "old_sha256": "977498b9e8523c8a6d1968a90818887bb32efb831312454508b2d862eee50d4e",
+    "new_sha256": "d47b3d4146f87b7a6dada4a78ac995f4a7425ec86ab88005c445aec8fa3df6f2",
+    "date": "2026-11-24",
+    "commit": "0a0db99",
+    "reason": "Merge of origin/level-dependent-faults (d1c39e4, Akshath's device fault model) into the Steps 1-13b line, plus the 2026-11-24 unification (docs/fault-model-comparison.md section 5): device_models.LevelFaultModel is the one source of per-level probabilities, faults.generate_device_fault_pattern the one sampler and static_adjacent_physical_levels_device_v1 the one kind for new patterns, faults.summarize/apply the one validator (the Step 13b kind stays readable as a legacy kind), clustering.with_level_order + most_common_at_level0 the one mapping. gaussian_level_errors now takes its one-level probabilities from device_models.gaussian_window_model (bit-identical to the saved Step 13b probabilities); adds --device with CTT options (device_level_table) and fixes the 'Wrote ...' print for results outside the repository."
   }
 ]

@@ -12,7 +12,6 @@ from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 import importlib.metadata
 import json
-import math
 from pathlib import Path
 import platform
 import re
@@ -26,13 +25,14 @@ from fault_lora.data.cifar10 import cifar10_transforms
 from fault_lora.evaluation.bn_recalibration import InputsOnly, batchnorm_buffer_names, calibration_indices, recalibrate_batchnorm
 from fault_lora.evaluation.classification import evaluate_classifier
 from fault_lora.evaluation.clustered_baseline import save_torch, sha256_file, write_json
-from fault_lora.evaluation.fault_checks import inspect_transitions, patterns_equal, require, require_state_equal
+from fault_lora.evaluation.fault_checks import require, require_state_equal
 from fault_lora.evaluation.fault_sweep import summarize_values
 from fault_lora.evaluation.source_hashes import compare_source_hashes, unique_changes
 from fault_lora.memory.clustering import decode_state
-from fault_lora.memory.faults import encoding_fingerprint, validate_parameters
-from fault_lora.memory.level_faults import (KIND, MAPPINGS, apply_level_fault_pattern, gaussian_level_probabilities, generate_level_fault_pattern, mapping_report,
-                                            per_level_z_scores, remap_encoding, summarize_level_fault_pattern)
+from fault_lora.evaluation.level_fault_audit import audit_level_pattern
+from fault_lora.memory.faults import DEVICE_KIND, encoding_fingerprint, pattern_fault_model, validate_parameters
+from fault_lora.memory.level_faults import (MAPPINGS, apply_level_fault_pattern, gaussian_level_probabilities, generate_level_fault_pattern, mapping_report,
+                                            remap_encoding, summarize_level_fault_pattern)
 from fault_lora.models.resnet import build_resnet18
 from fault_lora.training.baseline import choose_device
 from fault_lora.training.recovery import RecoveryConfig
@@ -105,43 +105,8 @@ def plan(config):
 
 
 def audit_pattern(encoding, other_encoding, pattern, saved, state, config):
-    """Step 6-style checks for the level-dependent kind; raises on any failure."""
-    checks = {}
-    regenerated = generate_level_fault_pattern(encoding, {"down": pattern["level_down_probabilities"], "up": pattern["level_up_probabilities"],
-                                                          **pattern["probability_model"]}, seed=pattern["seed"])
-    require(patterns_equal(pattern, regenerated), "Seeded regeneration differs")
-    checks["seeded_regeneration_identical"] = True
-    require(patterns_equal(pattern, saved) and {k: v for k, v in pattern.items() if k != "tensors"} == {k: v for k, v in saved.items() if k != "tensors"},
-            "Saved pattern differs from the generated one")
-    checks["saved_round_trip_identical"] = True
-    summary = summarize_level_fault_pattern(encoding, pattern)
-    oracle = inspect_transitions(encoding, pattern, state)
-    require(oracle["actual_corrupted_cells"] == summary["actual_corrupted_cells"] and oracle["decoded_weight_changes"] == summary["decoded_weight_changes"],
-            "Independent decoding counts differ")
-    checks["independent_decoding_oracle"] = {"passed": True, "only_plus_minus_one_transitions": True, "boundaries_move_inward": True,
-                                             "unselected_and_reliable_state_unchanged": True, "state_tensors_checked": oracle["all_state_tensors_checked"]}
-    level0 = sum(int((entry["before_levels"] == 0).sum().item()) for entry in pattern["tensors"].values())
-    if pattern["level_down_probabilities"][0] == 0 and pattern["level_up_probabilities"][0] == 0:
-        require(level0 == 0, "A protected level-0 cell faulted")
-        checks["protected_level0_never_faults"] = {"passed": True, "level0_cells": summary["per_level"]["cells"][0]}
-    else:
-        checks["level0_transitions"] = level0
-    rows = per_level_z_scores(summary)
-    require(not any(row["impossible_event_occurred"] for row in rows), "A zero-probability transition occurred")
-    largest = max((abs(row["z"]) for row in rows if row["z"] is not None), default=0.0)
-    require(largest <= config.z_threshold, f"Per-level realized rate outside sampling error (|z| = {largest:.2f})")
-    total_variance = sum(c * (d + u) * (1 - d - u) for c, d, u in zip(summary["per_level"]["cells"], summary["per_level"]["requested_down"], summary["per_level"]["requested_up"]))
-    total_z = (summary["actual_corrupted_cells"] - summary["expected_corrupted_cells"]) / math.sqrt(total_variance)
-    require(abs(total_z) <= config.z_threshold, "Total realized count outside sampling error")
-    checks["per_level_rates_within_sampling_error"] = {"passed": True, "z_threshold": config.z_threshold, "largest_abs_z": largest, "total_z": total_z, "per_level": rows}
-    try:
-        summarize_level_fault_pattern(other_encoding, pattern)
-        rejected = False
-    except ValueError:
-        rejected = True
-    require(rejected, "Pattern was accepted by the other mapping's encoding")
-    checks["bound_to_its_mapping"] = True
-    return summary, checks
+    """Step 6-style checks for level-dependent patterns (shared with Step 14a); raises on any failure."""
+    return audit_level_pattern(encoding, other_encoding, pattern, saved, state, z_threshold=config.z_threshold)
 
 
 def summary_counts(summary):
@@ -252,8 +217,9 @@ def verify(root, config):
         path = root / record["pattern"]
         require(sha256_file(path) == record["pattern_sha256"], f"Pattern file changed: {record['record_id']}")
         pattern = torch.load(path, map_location="cpu", weights_only=True)
-        require(pattern["seed"] == record["seed"] and pattern["probability_model"]["sigma_over_window"] == record["sigma_over_window"]
-                and pattern["probability_model"]["level0_safe"] == record["level0_safe"], f"Pattern settings differ: {record['record_id']}")
+        settings = pattern_fault_model(pattern).parameters
+        require(pattern["seed"] == record["seed"] and settings["sigma_over_window"] == record["sigma_over_window"]
+                and settings["level0_safe"] == record["level0_safe"], f"Pattern settings differ: {record['record_id']}")
         require(summary_counts(summarize_level_fault_pattern(encodings[record["mapping"]], pattern)) == record["counts"], f"Pattern counts differ: {record['record_id']}")
         require(json.loads((results_dir / "audit" / f"{record['record_id']}.json").read_text())["passed"], f"Audit not passed: {record['record_id']}")
         require(record["non_batchnorm_state_preserved"], f"BN recalibration changed other state: {record['record_id']}")
@@ -362,7 +328,7 @@ def run_level_fault_sweep(config, project_root):
             saved = torch.load(pattern_path, map_location="cpu", weights_only=True)
             state = apply_level_fault_pattern(current, saved)
             summary, checks = audit_pattern(current, encodings[other[entry["mapping"]]], pattern, saved, state, config)
-            write_json(results_dir / "audit" / f"{entry['record_id']}.json", {"record_id": entry["record_id"], "kind": KIND, "passed": True, "checks": checks})
+            write_json(results_dir / "audit" / f"{entry['record_id']}.json", {"record_id": entry["record_id"], "kind": pattern["kind"], "passed": True, "checks": checks})
             faulty_no_repair, faulty_bn, faulty_information, bn_path = measure(state, entry["record_id"])
             records.append({**entry, "counts": summary_counts(summary), "pattern": str(pattern_path.relative_to(root)), "pattern_sha256": sha256_file(pattern_path),
                             "no_repair": faulty_no_repair, "bn_recalibrated": faulty_bn, "recalibration": faulty_information, "non_batchnorm_state_preserved": True,
@@ -384,7 +350,7 @@ def run_level_fault_sweep(config, project_root):
         plot(summary, results_dir)
         manifest = {"run_id": config.run_id, "encodings": encoding_items,
                     "source_artifacts": {name: {"path": str(Path(path).relative_to(root)), "sha256": source_hashes[name]} for name, path in source_paths.items()},
-                    "pattern_kind": KIND, "method": "Level-dependent static adjacent-level patterns from the Step 13a Gaussian model (L = 16); no repair, then Step 9b BatchNorm recalibration.",
+                    "pattern_kind": DEVICE_KIND, "method": "Level-dependent static adjacent-level patterns from the Step 13a Gaussian model (L = 16); no repair, then Step 9b BatchNorm recalibration.",
                     "plots": {f"level_faults.{e}": sha256_file(results_dir / f"level_faults.{e}") for e in ("png", "pdf")},
                     "accepted_source_hash_changes": unique_changes(accepted), "environment": environment, "elapsed_seconds": time.monotonic() - started}
         write_json(results_dir / "manifest.json", manifest)
