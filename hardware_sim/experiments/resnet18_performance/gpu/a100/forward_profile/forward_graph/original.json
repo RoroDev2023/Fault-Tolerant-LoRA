@@ -1,0 +1,1087 @@
+{
+  "model": "original",
+  "input_shape": [
+    1,
+    3,
+    96,
+    96
+  ],
+  "operator_counts": {
+    "Conv2d": 20,
+    "BatchNorm2d": 20,
+    "ReLU": 17,
+    "MaxPool2d": 1,
+    "add": 8,
+    "AdaptiveAvgPool2d": 1,
+    "flatten": 1,
+    "Linear": 1
+  },
+  "total_operator_nodes": 69,
+  "graph": [
+    {
+      "node": "x",
+      "operation": "placeholder",
+      "operator_type": "x",
+      "target": "x",
+      "dependencies": [],
+      "output_shape": [
+        1,
+        3,
+        96,
+        96
+      ]
+    },
+    {
+      "node": "conv1",
+      "operation": "call_module",
+      "operator_type": "Conv2d",
+      "target": "conv1",
+      "dependencies": [
+        "x"
+      ],
+      "output_shape": [
+        1,
+        64,
+        48,
+        48
+      ]
+    },
+    {
+      "node": "bn1",
+      "operation": "call_module",
+      "operator_type": "BatchNorm2d",
+      "target": "bn1",
+      "dependencies": [
+        "conv1"
+      ],
+      "output_shape": [
+        1,
+        64,
+        48,
+        48
+      ]
+    },
+    {
+      "node": "relu",
+      "operation": "call_module",
+      "operator_type": "ReLU",
+      "target": "relu",
+      "dependencies": [
+        "bn1"
+      ],
+      "output_shape": [
+        1,
+        64,
+        48,
+        48
+      ]
+    },
+    {
+      "node": "maxpool",
+      "operation": "call_module",
+      "operator_type": "MaxPool2d",
+      "target": "maxpool",
+      "dependencies": [
+        "relu"
+      ],
+      "output_shape": [
+        1,
+        64,
+        24,
+        24
+      ]
+    },
+    {
+      "node": "layer1_0_conv1",
+      "operation": "call_module",
+      "operator_type": "Conv2d",
+      "target": "layer1.0.conv1",
+      "dependencies": [
+        "maxpool"
+      ],
+      "output_shape": [
+        1,
+        64,
+        24,
+        24
+      ]
+    },
+    {
+      "node": "layer1_0_bn1",
+      "operation": "call_module",
+      "operator_type": "BatchNorm2d",
+      "target": "layer1.0.bn1",
+      "dependencies": [
+        "layer1_0_conv1"
+      ],
+      "output_shape": [
+        1,
+        64,
+        24,
+        24
+      ]
+    },
+    {
+      "node": "layer1_0_relu",
+      "operation": "call_module",
+      "operator_type": "ReLU",
+      "target": "layer1.0.relu",
+      "dependencies": [
+        "layer1_0_bn1"
+      ],
+      "output_shape": [
+        1,
+        64,
+        24,
+        24
+      ]
+    },
+    {
+      "node": "layer1_0_conv2",
+      "operation": "call_module",
+      "operator_type": "Conv2d",
+      "target": "layer1.0.conv2",
+      "dependencies": [
+        "layer1_0_relu"
+      ],
+      "output_shape": [
+        1,
+        64,
+        24,
+        24
+      ]
+    },
+    {
+      "node": "layer1_0_bn2",
+      "operation": "call_module",
+      "operator_type": "BatchNorm2d",
+      "target": "layer1.0.bn2",
+      "dependencies": [
+        "layer1_0_conv2"
+      ],
+      "output_shape": [
+        1,
+        64,
+        24,
+        24
+      ]
+    },
+    {
+      "node": "add",
+      "operation": "call_function",
+      "operator_type": "add",
+      "target": "<built-in function add>",
+      "dependencies": [
+        "layer1_0_bn2",
+        "maxpool"
+      ],
+      "output_shape": [
+        1,
+        64,
+        24,
+        24
+      ]
+    },
+    {
+      "node": "layer1_0_relu_1",
+      "operation": "call_module",
+      "operator_type": "ReLU",
+      "target": "layer1.0.relu",
+      "dependencies": [
+        "add"
+      ],
+      "output_shape": [
+        1,
+        64,
+        24,
+        24
+      ]
+    },
+    {
+      "node": "layer1_1_conv1",
+      "operation": "call_module",
+      "operator_type": "Conv2d",
+      "target": "layer1.1.conv1",
+      "dependencies": [
+        "layer1_0_relu_1"
+      ],
+      "output_shape": [
+        1,
+        64,
+        24,
+        24
+      ]
+    },
+    {
+      "node": "layer1_1_bn1",
+      "operation": "call_module",
+      "operator_type": "BatchNorm2d",
+      "target": "layer1.1.bn1",
+      "dependencies": [
+        "layer1_1_conv1"
+      ],
+      "output_shape": [
+        1,
+        64,
+        24,
+        24
+      ]
+    },
+    {
+      "node": "layer1_1_relu",
+      "operation": "call_module",
+      "operator_type": "ReLU",
+      "target": "layer1.1.relu",
+      "dependencies": [
+        "layer1_1_bn1"
+      ],
+      "output_shape": [
+        1,
+        64,
+        24,
+        24
+      ]
+    },
+    {
+      "node": "layer1_1_conv2",
+      "operation": "call_module",
+      "operator_type": "Conv2d",
+      "target": "layer1.1.conv2",
+      "dependencies": [
+        "layer1_1_relu"
+      ],
+      "output_shape": [
+        1,
+        64,
+        24,
+        24
+      ]
+    },
+    {
+      "node": "layer1_1_bn2",
+      "operation": "call_module",
+      "operator_type": "BatchNorm2d",
+      "target": "layer1.1.bn2",
+      "dependencies": [
+        "layer1_1_conv2"
+      ],
+      "output_shape": [
+        1,
+        64,
+        24,
+        24
+      ]
+    },
+    {
+      "node": "add_1",
+      "operation": "call_function",
+      "operator_type": "add",
+      "target": "<built-in function add>",
+      "dependencies": [
+        "layer1_1_bn2",
+        "layer1_0_relu_1"
+      ],
+      "output_shape": [
+        1,
+        64,
+        24,
+        24
+      ]
+    },
+    {
+      "node": "layer1_1_relu_1",
+      "operation": "call_module",
+      "operator_type": "ReLU",
+      "target": "layer1.1.relu",
+      "dependencies": [
+        "add_1"
+      ],
+      "output_shape": [
+        1,
+        64,
+        24,
+        24
+      ]
+    },
+    {
+      "node": "layer2_0_conv1",
+      "operation": "call_module",
+      "operator_type": "Conv2d",
+      "target": "layer2.0.conv1",
+      "dependencies": [
+        "layer1_1_relu_1"
+      ],
+      "output_shape": [
+        1,
+        128,
+        12,
+        12
+      ]
+    },
+    {
+      "node": "layer2_0_bn1",
+      "operation": "call_module",
+      "operator_type": "BatchNorm2d",
+      "target": "layer2.0.bn1",
+      "dependencies": [
+        "layer2_0_conv1"
+      ],
+      "output_shape": [
+        1,
+        128,
+        12,
+        12
+      ]
+    },
+    {
+      "node": "layer2_0_relu",
+      "operation": "call_module",
+      "operator_type": "ReLU",
+      "target": "layer2.0.relu",
+      "dependencies": [
+        "layer2_0_bn1"
+      ],
+      "output_shape": [
+        1,
+        128,
+        12,
+        12
+      ]
+    },
+    {
+      "node": "layer2_0_conv2",
+      "operation": "call_module",
+      "operator_type": "Conv2d",
+      "target": "layer2.0.conv2",
+      "dependencies": [
+        "layer2_0_relu"
+      ],
+      "output_shape": [
+        1,
+        128,
+        12,
+        12
+      ]
+    },
+    {
+      "node": "layer2_0_bn2",
+      "operation": "call_module",
+      "operator_type": "BatchNorm2d",
+      "target": "layer2.0.bn2",
+      "dependencies": [
+        "layer2_0_conv2"
+      ],
+      "output_shape": [
+        1,
+        128,
+        12,
+        12
+      ]
+    },
+    {
+      "node": "layer2_0_downsample_0",
+      "operation": "call_module",
+      "operator_type": "Conv2d",
+      "target": "layer2.0.downsample.0",
+      "dependencies": [
+        "layer1_1_relu_1"
+      ],
+      "output_shape": [
+        1,
+        128,
+        12,
+        12
+      ]
+    },
+    {
+      "node": "layer2_0_downsample_1",
+      "operation": "call_module",
+      "operator_type": "BatchNorm2d",
+      "target": "layer2.0.downsample.1",
+      "dependencies": [
+        "layer2_0_downsample_0"
+      ],
+      "output_shape": [
+        1,
+        128,
+        12,
+        12
+      ]
+    },
+    {
+      "node": "add_2",
+      "operation": "call_function",
+      "operator_type": "add",
+      "target": "<built-in function add>",
+      "dependencies": [
+        "layer2_0_bn2",
+        "layer2_0_downsample_1"
+      ],
+      "output_shape": [
+        1,
+        128,
+        12,
+        12
+      ]
+    },
+    {
+      "node": "layer2_0_relu_1",
+      "operation": "call_module",
+      "operator_type": "ReLU",
+      "target": "layer2.0.relu",
+      "dependencies": [
+        "add_2"
+      ],
+      "output_shape": [
+        1,
+        128,
+        12,
+        12
+      ]
+    },
+    {
+      "node": "layer2_1_conv1",
+      "operation": "call_module",
+      "operator_type": "Conv2d",
+      "target": "layer2.1.conv1",
+      "dependencies": [
+        "layer2_0_relu_1"
+      ],
+      "output_shape": [
+        1,
+        128,
+        12,
+        12
+      ]
+    },
+    {
+      "node": "layer2_1_bn1",
+      "operation": "call_module",
+      "operator_type": "BatchNorm2d",
+      "target": "layer2.1.bn1",
+      "dependencies": [
+        "layer2_1_conv1"
+      ],
+      "output_shape": [
+        1,
+        128,
+        12,
+        12
+      ]
+    },
+    {
+      "node": "layer2_1_relu",
+      "operation": "call_module",
+      "operator_type": "ReLU",
+      "target": "layer2.1.relu",
+      "dependencies": [
+        "layer2_1_bn1"
+      ],
+      "output_shape": [
+        1,
+        128,
+        12,
+        12
+      ]
+    },
+    {
+      "node": "layer2_1_conv2",
+      "operation": "call_module",
+      "operator_type": "Conv2d",
+      "target": "layer2.1.conv2",
+      "dependencies": [
+        "layer2_1_relu"
+      ],
+      "output_shape": [
+        1,
+        128,
+        12,
+        12
+      ]
+    },
+    {
+      "node": "layer2_1_bn2",
+      "operation": "call_module",
+      "operator_type": "BatchNorm2d",
+      "target": "layer2.1.bn2",
+      "dependencies": [
+        "layer2_1_conv2"
+      ],
+      "output_shape": [
+        1,
+        128,
+        12,
+        12
+      ]
+    },
+    {
+      "node": "add_3",
+      "operation": "call_function",
+      "operator_type": "add",
+      "target": "<built-in function add>",
+      "dependencies": [
+        "layer2_1_bn2",
+        "layer2_0_relu_1"
+      ],
+      "output_shape": [
+        1,
+        128,
+        12,
+        12
+      ]
+    },
+    {
+      "node": "layer2_1_relu_1",
+      "operation": "call_module",
+      "operator_type": "ReLU",
+      "target": "layer2.1.relu",
+      "dependencies": [
+        "add_3"
+      ],
+      "output_shape": [
+        1,
+        128,
+        12,
+        12
+      ]
+    },
+    {
+      "node": "layer3_0_conv1",
+      "operation": "call_module",
+      "operator_type": "Conv2d",
+      "target": "layer3.0.conv1",
+      "dependencies": [
+        "layer2_1_relu_1"
+      ],
+      "output_shape": [
+        1,
+        256,
+        6,
+        6
+      ]
+    },
+    {
+      "node": "layer3_0_bn1",
+      "operation": "call_module",
+      "operator_type": "BatchNorm2d",
+      "target": "layer3.0.bn1",
+      "dependencies": [
+        "layer3_0_conv1"
+      ],
+      "output_shape": [
+        1,
+        256,
+        6,
+        6
+      ]
+    },
+    {
+      "node": "layer3_0_relu",
+      "operation": "call_module",
+      "operator_type": "ReLU",
+      "target": "layer3.0.relu",
+      "dependencies": [
+        "layer3_0_bn1"
+      ],
+      "output_shape": [
+        1,
+        256,
+        6,
+        6
+      ]
+    },
+    {
+      "node": "layer3_0_conv2",
+      "operation": "call_module",
+      "operator_type": "Conv2d",
+      "target": "layer3.0.conv2",
+      "dependencies": [
+        "layer3_0_relu"
+      ],
+      "output_shape": [
+        1,
+        256,
+        6,
+        6
+      ]
+    },
+    {
+      "node": "layer3_0_bn2",
+      "operation": "call_module",
+      "operator_type": "BatchNorm2d",
+      "target": "layer3.0.bn2",
+      "dependencies": [
+        "layer3_0_conv2"
+      ],
+      "output_shape": [
+        1,
+        256,
+        6,
+        6
+      ]
+    },
+    {
+      "node": "layer3_0_downsample_0",
+      "operation": "call_module",
+      "operator_type": "Conv2d",
+      "target": "layer3.0.downsample.0",
+      "dependencies": [
+        "layer2_1_relu_1"
+      ],
+      "output_shape": [
+        1,
+        256,
+        6,
+        6
+      ]
+    },
+    {
+      "node": "layer3_0_downsample_1",
+      "operation": "call_module",
+      "operator_type": "BatchNorm2d",
+      "target": "layer3.0.downsample.1",
+      "dependencies": [
+        "layer3_0_downsample_0"
+      ],
+      "output_shape": [
+        1,
+        256,
+        6,
+        6
+      ]
+    },
+    {
+      "node": "add_4",
+      "operation": "call_function",
+      "operator_type": "add",
+      "target": "<built-in function add>",
+      "dependencies": [
+        "layer3_0_bn2",
+        "layer3_0_downsample_1"
+      ],
+      "output_shape": [
+        1,
+        256,
+        6,
+        6
+      ]
+    },
+    {
+      "node": "layer3_0_relu_1",
+      "operation": "call_module",
+      "operator_type": "ReLU",
+      "target": "layer3.0.relu",
+      "dependencies": [
+        "add_4"
+      ],
+      "output_shape": [
+        1,
+        256,
+        6,
+        6
+      ]
+    },
+    {
+      "node": "layer3_1_conv1",
+      "operation": "call_module",
+      "operator_type": "Conv2d",
+      "target": "layer3.1.conv1",
+      "dependencies": [
+        "layer3_0_relu_1"
+      ],
+      "output_shape": [
+        1,
+        256,
+        6,
+        6
+      ]
+    },
+    {
+      "node": "layer3_1_bn1",
+      "operation": "call_module",
+      "operator_type": "BatchNorm2d",
+      "target": "layer3.1.bn1",
+      "dependencies": [
+        "layer3_1_conv1"
+      ],
+      "output_shape": [
+        1,
+        256,
+        6,
+        6
+      ]
+    },
+    {
+      "node": "layer3_1_relu",
+      "operation": "call_module",
+      "operator_type": "ReLU",
+      "target": "layer3.1.relu",
+      "dependencies": [
+        "layer3_1_bn1"
+      ],
+      "output_shape": [
+        1,
+        256,
+        6,
+        6
+      ]
+    },
+    {
+      "node": "layer3_1_conv2",
+      "operation": "call_module",
+      "operator_type": "Conv2d",
+      "target": "layer3.1.conv2",
+      "dependencies": [
+        "layer3_1_relu"
+      ],
+      "output_shape": [
+        1,
+        256,
+        6,
+        6
+      ]
+    },
+    {
+      "node": "layer3_1_bn2",
+      "operation": "call_module",
+      "operator_type": "BatchNorm2d",
+      "target": "layer3.1.bn2",
+      "dependencies": [
+        "layer3_1_conv2"
+      ],
+      "output_shape": [
+        1,
+        256,
+        6,
+        6
+      ]
+    },
+    {
+      "node": "add_5",
+      "operation": "call_function",
+      "operator_type": "add",
+      "target": "<built-in function add>",
+      "dependencies": [
+        "layer3_1_bn2",
+        "layer3_0_relu_1"
+      ],
+      "output_shape": [
+        1,
+        256,
+        6,
+        6
+      ]
+    },
+    {
+      "node": "layer3_1_relu_1",
+      "operation": "call_module",
+      "operator_type": "ReLU",
+      "target": "layer3.1.relu",
+      "dependencies": [
+        "add_5"
+      ],
+      "output_shape": [
+        1,
+        256,
+        6,
+        6
+      ]
+    },
+    {
+      "node": "layer4_0_conv1",
+      "operation": "call_module",
+      "operator_type": "Conv2d",
+      "target": "layer4.0.conv1",
+      "dependencies": [
+        "layer3_1_relu_1"
+      ],
+      "output_shape": [
+        1,
+        512,
+        3,
+        3
+      ]
+    },
+    {
+      "node": "layer4_0_bn1",
+      "operation": "call_module",
+      "operator_type": "BatchNorm2d",
+      "target": "layer4.0.bn1",
+      "dependencies": [
+        "layer4_0_conv1"
+      ],
+      "output_shape": [
+        1,
+        512,
+        3,
+        3
+      ]
+    },
+    {
+      "node": "layer4_0_relu",
+      "operation": "call_module",
+      "operator_type": "ReLU",
+      "target": "layer4.0.relu",
+      "dependencies": [
+        "layer4_0_bn1"
+      ],
+      "output_shape": [
+        1,
+        512,
+        3,
+        3
+      ]
+    },
+    {
+      "node": "layer4_0_conv2",
+      "operation": "call_module",
+      "operator_type": "Conv2d",
+      "target": "layer4.0.conv2",
+      "dependencies": [
+        "layer4_0_relu"
+      ],
+      "output_shape": [
+        1,
+        512,
+        3,
+        3
+      ]
+    },
+    {
+      "node": "layer4_0_bn2",
+      "operation": "call_module",
+      "operator_type": "BatchNorm2d",
+      "target": "layer4.0.bn2",
+      "dependencies": [
+        "layer4_0_conv2"
+      ],
+      "output_shape": [
+        1,
+        512,
+        3,
+        3
+      ]
+    },
+    {
+      "node": "layer4_0_downsample_0",
+      "operation": "call_module",
+      "operator_type": "Conv2d",
+      "target": "layer4.0.downsample.0",
+      "dependencies": [
+        "layer3_1_relu_1"
+      ],
+      "output_shape": [
+        1,
+        512,
+        3,
+        3
+      ]
+    },
+    {
+      "node": "layer4_0_downsample_1",
+      "operation": "call_module",
+      "operator_type": "BatchNorm2d",
+      "target": "layer4.0.downsample.1",
+      "dependencies": [
+        "layer4_0_downsample_0"
+      ],
+      "output_shape": [
+        1,
+        512,
+        3,
+        3
+      ]
+    },
+    {
+      "node": "add_6",
+      "operation": "call_function",
+      "operator_type": "add",
+      "target": "<built-in function add>",
+      "dependencies": [
+        "layer4_0_bn2",
+        "layer4_0_downsample_1"
+      ],
+      "output_shape": [
+        1,
+        512,
+        3,
+        3
+      ]
+    },
+    {
+      "node": "layer4_0_relu_1",
+      "operation": "call_module",
+      "operator_type": "ReLU",
+      "target": "layer4.0.relu",
+      "dependencies": [
+        "add_6"
+      ],
+      "output_shape": [
+        1,
+        512,
+        3,
+        3
+      ]
+    },
+    {
+      "node": "layer4_1_conv1",
+      "operation": "call_module",
+      "operator_type": "Conv2d",
+      "target": "layer4.1.conv1",
+      "dependencies": [
+        "layer4_0_relu_1"
+      ],
+      "output_shape": [
+        1,
+        512,
+        3,
+        3
+      ]
+    },
+    {
+      "node": "layer4_1_bn1",
+      "operation": "call_module",
+      "operator_type": "BatchNorm2d",
+      "target": "layer4.1.bn1",
+      "dependencies": [
+        "layer4_1_conv1"
+      ],
+      "output_shape": [
+        1,
+        512,
+        3,
+        3
+      ]
+    },
+    {
+      "node": "layer4_1_relu",
+      "operation": "call_module",
+      "operator_type": "ReLU",
+      "target": "layer4.1.relu",
+      "dependencies": [
+        "layer4_1_bn1"
+      ],
+      "output_shape": [
+        1,
+        512,
+        3,
+        3
+      ]
+    },
+    {
+      "node": "layer4_1_conv2",
+      "operation": "call_module",
+      "operator_type": "Conv2d",
+      "target": "layer4.1.conv2",
+      "dependencies": [
+        "layer4_1_relu"
+      ],
+      "output_shape": [
+        1,
+        512,
+        3,
+        3
+      ]
+    },
+    {
+      "node": "layer4_1_bn2",
+      "operation": "call_module",
+      "operator_type": "BatchNorm2d",
+      "target": "layer4.1.bn2",
+      "dependencies": [
+        "layer4_1_conv2"
+      ],
+      "output_shape": [
+        1,
+        512,
+        3,
+        3
+      ]
+    },
+    {
+      "node": "add_7",
+      "operation": "call_function",
+      "operator_type": "add",
+      "target": "<built-in function add>",
+      "dependencies": [
+        "layer4_1_bn2",
+        "layer4_0_relu_1"
+      ],
+      "output_shape": [
+        1,
+        512,
+        3,
+        3
+      ]
+    },
+    {
+      "node": "layer4_1_relu_1",
+      "operation": "call_module",
+      "operator_type": "ReLU",
+      "target": "layer4.1.relu",
+      "dependencies": [
+        "add_7"
+      ],
+      "output_shape": [
+        1,
+        512,
+        3,
+        3
+      ]
+    },
+    {
+      "node": "avgpool",
+      "operation": "call_module",
+      "operator_type": "AdaptiveAvgPool2d",
+      "target": "avgpool",
+      "dependencies": [
+        "layer4_1_relu_1"
+      ],
+      "output_shape": [
+        1,
+        512,
+        1,
+        1
+      ]
+    },
+    {
+      "node": "flatten",
+      "operation": "call_function",
+      "operator_type": "flatten",
+      "target": "<built-in method flatten of type object at 0x7f3d64ff2640>",
+      "dependencies": [
+        "avgpool"
+      ],
+      "output_shape": [
+        1,
+        512
+      ]
+    },
+    {
+      "node": "fc",
+      "operation": "call_module",
+      "operator_type": "Linear",
+      "target": "fc",
+      "dependencies": [
+        "flatten"
+      ],
+      "output_shape": [
+        1,
+        10
+      ]
+    },
+    {
+      "node": "output",
+      "operation": "output",
+      "operator_type": "output",
+      "target": "output",
+      "dependencies": [
+        "fc"
+      ],
+      "output_shape": [
+        1,
+        10
+      ]
+    }
+  ]
+}
