@@ -1,0 +1,403 @@
+SOURCE: /Users/xoaryaa/Downloads/LoRA/reseach-tools/scale-sim-upstream-numpy-compat/scalesim/memory/read_buffer.py
+
+===== set_params =====
+
+  66 |     def set_params(self, backing_buf_obj,
+  67 |                    total_size_bytes=1, word_size=1, active_buf_frac=0.9,
+  68 |                    hit_latency=1, backing_buf_bw=1, num_bank=1, num_port=2,
+  69 |                    enable_layout_evaluation=False, use_ramulator_trace = False
+  70 |                    ):
+  71 |         """
+  72 |         Method to set the ifmap/filter double buffered memory simulation parameters for
+  73 |         housekeeping.
+  74 |         """
+  75 | 
+  76 |         self.total_size_bytes = total_size_bytes
+  77 |         self.word_size = word_size
+  78 | 
+  79 |         assert 0.5 <= active_buf_frac < 1, "Valid active buf frac [0.5,1)"
+  80 |         self.active_buf_frac = round(active_buf_frac, 2)
+  81 |         self.hit_latency = hit_latency
+  82 | 
+  83 |         # Calculate these based on the values provided
+  84 |         self.total_size_elems = math.floor(self.total_size_bytes / self.word_size)
+  85 |         self.active_buf_size = int(math.ceil(self.total_size_elems * self.active_buf_frac))
+  86 |         self.prefetch_buf_size = self.total_size_elems - self.active_buf_size
+  87 | 
+  88 |         self.backing_buffer = backing_buf_obj
+  89 |         self.req_gen_bandwidth = backing_buf_bw
+  90 | 
+  91 |         # Layout modeling
+  92 |         self.num_bank = num_bank
+  93 |         self.num_port = num_port # number of ports per bank
+  94 |         self.bw_per_bank = self.req_gen_bandwidth // self.num_bank # bandwidth per bank
+  95 |         self.enable_layout_evaluation = enable_layout_evaluation
+  96 |         assert self.bw_per_bank * self.num_bank == self.req_gen_bandwidth, f"overall bandwidth must be divisible by total number of banks, number of banks = {self.num_bank}, bandwidth of each as {self.bw_per_bank}, total bandwidth = {self.req_gen_bandwidth}"
+  97 | 
+  98 |         # Ramulator trace
+  99 |         self.use_ramulator_trace = use_ramulator_trace
+
+===== prepare_hashed_buffer =====
+
+ 173 |     def prepare_hashed_buffer(self):
+ 174 |         # layout modeling: hashed_buffer is being modified to serve as on-chip buffer.
+ 175 |         """
+ 176 |         Method to convert the fetch matrix into a hashed buffer for fast lookups.
+ 177 |         """
+ 178 |         elems_per_set = math.ceil(self.total_size_elems / 100)
+ 179 |         if self.enable_layout_evaluation:
+ 180 |             elems_per_set = self.req_gen_bandwidth
+ 181 |         
+ 182 |         prefetch_rows = self.fetch_matrix.shape[0]
+ 183 |         prefetch_cols = self.fetch_matrix.shape[1]
+ 184 | 
+ 185 |         line_id = 0
+ 186 |         elem_ctr = 0
+ 187 |         current_line = set()
+ 188 | 
+ 189 |         for r in range(prefetch_rows):
+ 190 |             for c in range(prefetch_cols):
+ 191 |                 elem = self.fetch_matrix[r][c]
+ 192 | 
+ 193 |                 if not elem == -1:
+ 194 |                     current_line.add(elem)
+ 195 |                     elem_ctr += 1
+ 196 | 
+ 197 |                 if not elem_ctr < elems_per_set:    # ie > or =
+ 198 |                     self.hashed_buffer[line_id] = current_line
+ 199 |                     line_id += 1
+ 200 |                     elem_ctr = 0
+ 201 |                     current_line = set()        # new set
+ 202 | 
+ 203 |         self.hashed_buffer[line_id] = current_line
+ 204 | 
+ 205 |         max_num_active_buf_lines = int(math.ceil(self.active_buf_size / elems_per_set))
+ 206 |         max_num_prefetch_buf_lines = int(math.ceil(self.prefetch_buf_size / elems_per_set))
+ 207 |         num_lines = line_id + 1
+ 208 | 
+ 209 |         if num_lines > max_num_active_buf_lines:
+ 210 |             self.num_active_buf_lines = max_num_active_buf_lines
+ 211 |         else:
+ 212 |             self.num_active_buf_lines = num_lines
+ 213 | 
+ 214 |         remaining_lines = num_lines - self.num_active_buf_lines
+ 215 | 
+ 216 |         if remaining_lines > max_num_prefetch_buf_lines:
+ 217 |             self.num_prefetch_buf_lines = max_num_prefetch_buf_lines
+ 218 |         else:
+ 219 |             self.num_prefetch_buf_lines = remaining_lines
+ 220 | 
+ 221 |         self.num_lines = num_lines
+ 222 |         self.hashed_buffer_valid = True
+
+===== active_buffer_hit =====
+
+ 225 |     def active_buffer_hit(self, addr):
+ 226 |         """
+ 227 |         Method to check if the address is hit or miss in the active read buffer.
+ 228 |         """
+ 229 |         assert self.active_buf_full_flag, 'Active buffer is not ready yet'
+ 230 | 
+ 231 |         start_id, end_id = self.active_buffer_set_limits
+ 232 |         if self.enable_layout_evaluation:
+ 233 |           if start_id < end_id:
+ 234 |               for line_id in range(start_id, end_id):
+ 235 |                   this_set = self.hashed_buffer[line_id]      # O(1) --> accessing hash
+ 236 |                   if addr in this_set:                        # Checking in a set(), O(1) lookup
+ 237 |                       return line_id, list(this_set).index(addr)
+ 238 | 
+ 239 |           else:
+ 240 |               for line_id in range(start_id, self.num_lines):
+ 241 |                   this_set = self.hashed_buffer[line_id]  # O(1) --> accessing hash
+ 242 |                   if addr in this_set:  # Checking in a set(), O(1) lookup
+ 243 |                       return line_id, list(this_set).index(addr)
+ 244 | 
+ 245 |               for line_id in range(end_id):
+ 246 |                   this_set = self.hashed_buffer[line_id]  # O(1) --> accessing hash
+ 247 |                   if addr in this_set:  # Checking in a set(), O(1) lookup
+ 248 |                       return line_id, list(this_set).index(addr)
+ 249 |           # Fixing for ISSUE #14
+ 250 |           # return True
+ 251 |           return -1, -1
+ 252 |         else:
+ 253 |           if start_id < end_id:
+ 254 |               for line_id in range(start_id, end_id):
+ 255 |                   this_set = self.hashed_buffer[line_id]      # O(1) --> accessing hash
+ 256 |                   if addr in this_set:                        # Checking in a set(), O(1) lookup
+ 257 |                       return True
+ 258 | 
+ 259 |           else:
+ 260 |               for line_id in range(start_id, self.num_lines):
+ 261 |                   this_set = self.hashed_buffer[line_id]  # O(1) --> accessing hash
+ 262 |                   if addr in this_set:  # Checking in a set(), O(1) lookup
+ 263 |                       return True
+ 264 | 
+ 265 |               for line_id in range(end_id):
+ 266 |                   this_set = self.hashed_buffer[line_id]  # O(1) --> accessing hash
+ 267 |                   if addr in this_set:  # Checking in a set(), O(1) lookup
+ 268 |                       return True
+ 269 |           # Fixing for ISSUE #14
+ 270 |           # return True
+ 271 |           return False
+
+===== prefetch_active_buffer =====
+
+ 376 |     def prefetch_active_buffer(self, start_cycle):
+ 377 |         """
+ 378 |         Method to prefetch the active read buffer before servicing individual memory requests.
+ 379 |         """
+ 380 |         # Depending on size of the active buffer, calculate the number of lines from op mat to fetch
+ 381 |         # Also, calculate the cycles arr for requests
+ 382 | 
+ 383 |         # 1. Preparing the requests:
+ 384 |         num_lines = math.ceil(self.active_buf_size / self.req_gen_bandwidth)
+ 385 |         if not num_lines < self.fetch_matrix.shape[0]:
+ 386 |             num_lines = self.fetch_matrix.shape[0]
+ 387 | 
+ 388 |         requested_data_size = num_lines * self.req_gen_bandwidth
+ 389 |         self.num_access += requested_data_size
+ 390 | 
+ 391 |         start_idx = 0
+ 392 |         end_idx = num_lines
+ 393 | 
+ 394 |         prefetch_requests = self.fetch_matrix[start_idx:end_idx, :]
+ 395 | 
+ 396 |         # 1.1 See if extra requests are made, if so nullify them
+ 397 |         self.next_col_prefetch_idx = 0
+ 398 |         if requested_data_size > self.active_buf_size:
+ 399 |             valid_cols = int(self.active_buf_size % self.req_gen_bandwidth)
+ 400 |             row = end_idx - 1
+ 401 |             self.next_col_prefetch_idx = valid_cols
+ 402 |             for col in range(valid_cols, self.req_gen_bandwidth):
+ 403 |                 prefetch_requests[row][col] = -1
+ 404 | 
+ 405 |         # TODO: Tally and check if this agrees with the contents of the hashed buffer
+ 406 | 
+ 407 |         # 2. Preparing the cycles array
+ 408 |         #    The start_cycle variable ensures that all the requests have been made before any
+ 409 |         #    incoming reads came
+ 410 |         cycles_arr = np.zeros((num_lines, 1))
+ 411 |         for i in range(cycles_arr.shape[0]):
+ 412 |             cycles_arr[i][0] = \
+ 413 |                 -1 * (num_lines - start_cycle - (i - self.backing_buffer.get_latency()))
+ 414 | 
+ 415 |         # 3. Send the request and get the response cycles count
+ 416 |         response_cycles_arr = \
+ 417 |             self.backing_buffer.service_reads(incoming_cycles_arr=cycles_arr,
+ 418 |                                               incoming_requests_arr_np=prefetch_requests)
+ 419 | 
+ 420 |         # 4. Update the variables
+ 421 |         #self.last_prefetch_cycle = int(response_cycles_arr[-1][0])
+ 422 |         self.last_prefetch_cycle = int(np.max(response_cycles_arr))
+ 423 | 
+ 424 |         # Update the trace matrix
+ 425 |         self.trace_matrix = np.column_stack((response_cycles_arr, prefetch_requests))
+ 426 |         self.trace_valid = True
+ 427 | 
+ 428 |         # Set active buffer contents
+ 429 |         active_buf_start_line_id = 0
+ 430 |         active_buf_end_line_id = self.num_active_buf_lines
+ 431 |         self.active_buffer_set_limits = [active_buf_start_line_id, active_buf_end_line_id]
+ 432 | 
+ 433 |         prefetch_buf_start_line_id = active_buf_end_line_id
+ 434 |         prefetch_buf_end_line_id = prefetch_buf_start_line_id + self.num_prefetch_buf_lines
+ 435 |         self.prefetch_buffer_set_limits = [prefetch_buf_start_line_id, prefetch_buf_end_line_id]
+ 436 | 
+ 437 |         self.active_buf_full_flag = True
+ 438 | 
+ 439 |         # Set the line to be prefetched next
+ 440 |         # The module operator is to ensure that the indices wrap around
+ 441 |         if requested_data_size > self.active_buf_size:
+ 442 |             # Some elements in the current idx is left out in this case
+ 443 |             self.next_line_prefetch_idx = num_lines % self.fetch_matrix.shape[0]
+ 444 |         else:
+ 445 |             self.next_line_prefetch_idx = (num_lines + 1) % self.fetch_matrix.shape[0]
+ 446 | 
+ 447 |         return (self.last_prefetch_cycle - cycles_arr[-1][0] - 1)   
+
+===== new_prefetch =====
+
+ 449 |     def new_prefetch(self):
+ 450 |         """
+ 451 |         Method to do a new prefetch. In a new prefetch, some portion of the original data needs to
+ 452 |         be deleted to accomodate the prefetched data In this case we overwrite some data in the
+ 453 |         active buffer with the prefetched data and then create a new prefetch request.
+ 454 |         """
+ 455 |         # In a new prefetch, some portion of the original data needs to be deleted to accomodate the
+ 456 |         # prefetched data.
+ 457 |         # In this case we overwrite some data in the active buffer with the prefetched data
+ 458 |         # And then create a new prefetch request
+ 459 |         # Also return when the prefetched data was made available
+ 460 | 
+ 461 |         # 1. Rewrite the active buffer
+ 462 |         assert self.active_buf_full_flag, 'Active buffer is empty'
+ 463 |         active_start, active_end = self.active_buffer_set_limits
+ 464 | 
+ 465 |         active_start = int((active_start + self.num_prefetch_buf_lines) % self.num_lines)
+ 466 |         active_end = int((active_start + self.num_active_buf_lines) % self.num_lines)
+ 467 |         prefetch_start = active_end
+ 468 |         prefetch_end = int((prefetch_start + self.num_prefetch_buf_lines) % self.num_lines)
+ 469 | 
+ 470 |         self.active_buffer_set_limits = [active_start, active_end]
+ 471 |         self.prefetch_buffer_set_limits = [prefetch_start, prefetch_end]
+ 472 | 
+ 473 |         # 2. Create the request
+ 474 |         start_idx = self.next_line_prefetch_idx
+ 475 |         num_lines = math.ceil(self.prefetch_buf_size / self.req_gen_bandwidth)
+ 476 |         end_idx = start_idx + num_lines
+ 477 |         requested_data_size = num_lines * self.req_gen_bandwidth
+ 478 |         self.num_access += requested_data_size
+ 479 | 
+ 480 |         # In case we need to circle back
+ 481 |         if end_idx > self.fetch_matrix.shape[0]:
+ 482 |             last_idx = self.fetch_matrix.shape[0]
+ 483 |             prefetch_requests = self.fetch_matrix[start_idx:,:]
+ 484 | 
+ 485 |             new_end_idx = min(end_idx - last_idx, start_idx) # In case the entire array is engulfed
+ 486 |             prefetch_requests = \
+ 487 |                 np.concatenate((prefetch_requests, self.fetch_matrix[:new_end_idx,:]))
+ 488 |         else:
+ 489 |             prefetch_requests = self.fetch_matrix[start_idx:end_idx, :]
+ 490 | 
+ 491 |         # Modify the prefetch request to drop unwanted addresses
+ 492 |         # a. Chomp the elements in the first line included in previous fetches
+ 493 |         for i in range(0, self.next_col_prefetch_idx):
+ 494 |             prefetch_requests[0][i] = -1
+ 495 | 
+ 496 |         # b. Chomp the excess elements in the last line
+ 497 |         if requested_data_size > self.active_buf_size:
+ 498 |             valid_cols = int(self.active_buf_size % self.req_gen_bandwidth)
+ 499 |             row = prefetch_requests.shape[0] - 1
+ 500 |             for col in range(valid_cols, self.req_gen_bandwidth):
+ 501 |                 prefetch_requests[row][col] = -1
+ 502 | 
+ 503 |         # 3. Create the request cycles
+ 504 |         cycles_arr = np.zeros((num_lines, 1))
+ 505 |         for i in range(cycles_arr.shape[0]):
+ 506 |             # Fixing ISSUE #14
+ 507 |             # cycles_arr[i][0] = self.last_prefetch_cycle + i
+ 508 |             cycles_arr[i][0] = self.last_prefetch_cycle + i + 1
+ 509 | 
+ 510 |         # 4. Send the request
+ 511 |         response_cycles_arr = \
+ 512 |             self.backing_buffer.service_reads(incoming_cycles_arr=cycles_arr,
+ 513 |                                               incoming_requests_arr_np=prefetch_requests)
+ 514 | 
+ 515 |         # 5. Update the variables
+ 516 |         self.last_prefetch_cycle = np.amax(response_cycles_arr)
+ 517 |         #assert response_cycles_arr.shape == cycles_arr.shape, \
+ 518 |         #       'The request and response cycles dims do not match'
+ 519 | 
+ 520 |         this_prefetch_trace = np.column_stack((response_cycles_arr, prefetch_requests))
+ 521 |         self.trace_matrix = np.concatenate((self.trace_matrix, this_prefetch_trace), axis=0)
+ 522 | 
+ 523 |         # Set the line to be prefetched next
+ 524 |         if requested_data_size > self.active_buf_size:
+ 525 |             self.next_line_prefetch_idx = num_lines % self.fetch_matrix.shape[0]
+ 526 |         else:
+ 527 |             self.next_line_prefetch_idx = (num_lines + 1) % self.fetch_matrix.shape[0]
+ 528 | 
+ 529 |         # This does not need to return anything
+
+===== service_reads =====
+
+ 274 |     def service_reads(self,
+ 275 |                       incoming_requests_arr_np,   # 2D array with the requests
+ 276 |                       incoming_cycles_arr):       # 1D vector with the cycles at which req arrived
+ 277 |         """
+ 278 |         Method to service read requests coming from systolic array. Logic: Always check if an addr
+ 279 |         is in active buffer. If hit, return with hit latency Else, make the contents of prefetch
+ 280 |         buffer as active and then check Continue making new prefetches until there is a hit.
+ 281 |         """
+ 282 |         # Service the incoming read requests
+ 283 |         # returns a cycles array corresponding to the requests buffer
+ 284 |         # Logic: Always check if an addr is in active buffer.
+ 285 |         #        If hit, return with hit latency
+ 286 |         #        Else, make the contents of prefetch buffer as active and then check
+ 287 |         #              finish till an ongoing prefetch is done before reassiging prefetch buffer
+ 288 |         dram_stall_cycles = 0
+ 289 |         if not self.active_buf_full_flag:
+ 290 |             start_cycle = incoming_cycles_arr[0][0]
+ 291 |             # Needs to use the entire operand matrix
+ 292 |             # keeping in mind the tile order and everything
+ 293 |             dram_stall_cycles = self.prefetch_active_buffer(start_cycle=start_cycle)
+ 294 | 
+ 295 |         out_cycles_arr = []
+ 296 |         offset = self.hit_latency
+ 297 |         if self.enable_layout_evaluation:
+ 298 |           for i in tqdm(range(incoming_requests_arr_np.shape[0]), disable=True):
+ 299 |               cycle = incoming_cycles_arr[i]
+ 300 |               # Fixing for ISSUE #14
+ 301 |               # request_line = set(incoming_requests_arr_np[i]) #shaves off a few seconds
+ 302 |               request_line = incoming_requests_arr_np[i]
+ 303 | 
+ 304 |               concurrent_line_addr = [[] for _ in range(self.num_bank)] # bank conflict modeling
+ 305 |               for addr in request_line:
+ 306 |                   if addr == -1:
+ 307 |                       continue
+ 308 | 
+ 309 |                   # if addr not in self.active_buffer_contents: #this is super slow!!!
+ 310 |                   # Fixing for ISSUE #14
+ 311 |                   # if not self.active_buffer_hit(addr):  # --> While loop ensures multiple prefetches if needed
+ 312 |                   line_addr, column_addr = self.active_buffer_hit(addr)
+ 313 |                   while line_addr == -1:
+ 314 |                       self.new_prefetch()
+ 315 |                       potential_stall_cycles = self.last_prefetch_cycle - (cycle + offset)
+ 316 | 
+ 317 |                       if potential_stall_cycles > 0:
+ 318 |                           offset += potential_stall_cycles
+ 319 |                       line_addr, column_addr = self.active_buffer_hit(addr)
+ 320 |                   
+ 321 |                   # Layout Modeling 1 -- data mapping to multiple bank 
+ 322 |                   # The 2D array is interleaved mapped to multiple banks. 
+ 323 |                   # e.g. (interleave mapping) addr 0 -> bank 0; addr 1 -> bank 1; addr 2 -> bank 2 ...
+ 324 |                   # instead of (contiguous mapping) addr 0,...,lines in a bank - 1 -> bank 0.
+ 325 |                   # because data access in compiled layout turns to be contiguious, which accesses the continuous addresses.
+ 326 |                   # In (contiguous mapping), such multi-bank mapping would result in more bank conflict slowdown.
+ 327 |                   bank_id = column_addr // self.bw_per_bank
+ 328 |                   assert bank_id < self.num_bank, f"bank id = {bank_id} for column_addr = {column_addr} needs to be smaller than total number of bank = {self.num_bank}"
+ 329 |                   if line_addr not in concurrent_line_addr[bank_id]:
+ 330 |                       concurrent_line_addr[bank_id].append(line_addr)
+ 331 |               max_line_request_among_all_banks = 0
+ 332 |               for bank_id in range(self.num_bank):
+ 333 |                   max_line_request_among_all_banks = max(len(concurrent_line_addr[bank_id]), max_line_request_among_all_banks)
+ 334 |               offset += math.ceil(max_line_request_among_all_banks/self.num_port) - 1
+ 335 |               if self.use_ramulator_trace == True:
+ 336 |                   out_cycles = cycle + offset + dram_stall_cycles
+ 337 |               else:
+ 338 |                   out_cycles = cycle + offset
+ 339 |               out_cycles_arr.append(out_cycles)
+ 340 | 
+ 341 |           out_cycles_arr_np = np.asarray(out_cycles_arr).reshape((len(out_cycles_arr), 1))
+ 342 | 
+ 343 |           return out_cycles_arr_np
+ 344 |         
+ 345 |         else:
+ 346 |           for i in tqdm(range(incoming_requests_arr_np.shape[0]), disable=True):
+ 347 |               cycle = incoming_cycles_arr[i]
+ 348 |               # Fixing for ISSUE #14
+ 349 |               # request_line = set(incoming_requests_arr_np[i]) #shaves off a few seconds
+ 350 |               request_line = incoming_requests_arr_np[i]
+ 351 | 
+ 352 |               for addr in request_line:
+ 353 |                   if addr == -1:
+ 354 |                       continue
+ 355 | 
+ 356 |                   # if addr not in self.active_buffer_contents: #this is super slow!!!
+ 357 |                   # Fixing for ISSUE #14
+ 358 |                   # if not self.active_buffer_hit(addr):  # --> While loop ensures multiple prefetches if needed
+ 359 |                   while not self.active_buffer_hit(addr):
+ 360 |                       self.new_prefetch()
+ 361 |                       potential_stall_cycles = self.last_prefetch_cycle - (cycle + offset)
+ 362 |                       if potential_stall_cycles > 0:
+ 363 |                           offset += potential_stall_cycles
+ 364 |                     
+ 365 |               if self.use_ramulator_trace == True:
+ 366 |                   out_cycles = cycle + offset + dram_stall_cycles
+ 367 |               else:
+ 368 |                   out_cycles = cycle + offset
+ 369 |               out_cycles_arr.append(out_cycles)
+ 370 | 
+ 371 |           out_cycles_arr_np = np.asarray(out_cycles_arr).reshape((len(out_cycles_arr), 1))
+ 372 | 
+ 373 |           return out_cycles_arr_np

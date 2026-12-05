@@ -1,0 +1,217 @@
+
+SOURCE: /Users/xoaryaa/Downloads/LoRA/reseach-tools/scale-sim-upstream-numpy-compat/scalesim/compute/systolic_compute_ws.py
+
+===== set_params =====
+
+  72 |     def set_params(self,
+  73 |                    config_obj=cfg(),
+  74 |                    ifmap_op_mat = np.zeros((1,1)),
+  75 |                    ofmap_op_mat = np.zeros((1,1)),
+  76 |                    filter_op_mat = np.zeros((1,1)),
+  77 |                    sparsity_ratio_N = 1,
+  78 |                    sparsity_ratio_M = 1,
+  79 |                    ifmap_op_mat_original = np.zeros((1,1)),
+  80 |                    sparsity_filter_array = np.zeros((1,1))
+  81 |                 ):
+  82 |         """
+  83 |         Method to set the weight stationary run parameters for housekeeping.
+  84 |         """
+  85 | 
+  86 |         self.config = config_obj
+  87 |         self.ifmap_op_mat = ifmap_op_mat
+  88 |         self.filter_op_mat = filter_op_mat
+  89 |         self.ofmap_op_mat = ofmap_op_mat
+  90 |         self.sparsity_ratio_N = sparsity_ratio_N
+  91 |         self.sparsity_ratio_M = sparsity_ratio_M
+  92 | 
+  93 |         self.ifmap_op_mat_original = ifmap_op_mat_original
+  94 |         self.sparsity_filter_array = sparsity_filter_array
+  95 | 
+  96 |         ifmap_col = self.ifmap_op_mat.shape[1]
+  97 |         filter_row = self.filter_op_mat.shape[0]
+  98 | 
+  99 |         if not self.config.sparsity_support and not self.config.sparsity_optimized_mapping:
+ 100 |             assert ifmap_col == filter_row, "Dimension mismatch between operands"
+ 101 | 
+ 102 |         self.Sr = self.ifmap_op_mat.shape[1]
+ 103 |         self.Sc = self.filter_op_mat.shape[1]
+ 104 |         self.T = self.ifmap_op_mat.shape[0]
+ 105 | 
+ 106 |         self.arr_row, self.arr_col = self.config.get_array_dims()
+ 107 | 
+ 108 |         self.row_fold = math.ceil(self.Sr / self.arr_row) # to be used for prefetch matrices
+ 109 |         self.row_fold_demand_matrices = math.ceil(self.filter_op_mat.shape[0] / self.arr_row)
+ 110 |         self.col_fold = math.ceil(self.Sc / self.arr_col)
+ 111 | 
+ 112 |         self.params_set_flag = True
+
+===== create_filter_prefetch_mat =====
+
+ 184 |     def create_filter_prefetch_mat(self):
+ 185 |         """
+ 186 |         Method to create filter prefetch matrix.
+ 187 |         """
+ 188 |         assert self.params_set_flag, 'Parameters are not set'
+ 189 | 
+ 190 |         for fc in range(self.col_fold):
+ 191 |             col_start_id = fc * self.arr_col
+ 192 |             col_end_id = min(col_start_id + self.arr_col, self.Sc)
+ 193 | 
+ 194 |             delta = self.arr_col - (col_end_id - col_start_id)
+ 195 | 
+ 196 |             this_fold_prefetch = self.filter_op_mat[:,col_start_id:col_end_id]
+ 197 | 
+ 198 |             if delta > 0:
+ 199 |                 null_req_mat = np.ones((self.filter_op_mat.shape[0], delta)) * -1 # self.Sr
+ 200 |                 this_fold_prefetch = np.concatenate((this_fold_prefetch, null_req_mat), axis=1)
+ 201 | 
+ 202 |             if fc == 0:
+ 203 |                 self.filter_prefetch_matrix = this_fold_prefetch
+ 204 |             else:
+ 205 |                 self.filter_prefetch_matrix = \
+ 206 |                     np.concatenate((self.filter_prefetch_matrix, this_fold_prefetch), axis=0)
+ 207 | 
+ 208 |         # Note: ISSUE #15: no skewing happens in the Filter for WS so this issue does not apply.
+
+===== create_filter_demand_mat =====
+
+ 339 |     def create_filter_demand_mat(self):
+ 340 |         """
+ 341 |         Method to create filter demand matrix.
+ 342 |         """
+ 343 |         assert self.params_set_flag, 'Parameters are not set'
+ 344 | 
+ 345 |         inter_fold_gap_suffix = self.arr_row + self.arr_col + self.T - 2
+ 346 |         inter_fold_gap_suffix_mat = np.ones((inter_fold_gap_suffix, self.arr_col)) * -1
+ 347 | 
+ 348 |         metadata_conversion_mat = [ [ ] ]
+ 349 |         if False:
+ 350 |             if self.config.sparsity_support is True:
+ 351 |                 if self.config.sparsity_representation == 'csr':
+ 352 |                     metadata_conversion_mat = np.ones((1, self.arr_col)) * -1
+ 353 |                 elif self.config.sparsity_representation == 'csc':
+ 354 |                     metadata_conversion_mat = np.ones((1, self.arr_col)) * -1
+ 355 |                 elif self.config.sparsity_representation == 'ellpack_block':
+ 356 |                     metadata_conversion_mat = np.ones((0, self.arr_col)) * -1
+ 357 | 
+ 358 |         filter_demand_matrix_list = []
+ 359 |         for fc in range(self.col_fold):
+ 360 |             # for fr in range(self.row_fold):
+ 361 |             for fr in range(self.row_fold_demand_matrices):
+ 362 |                 row_start_id = fr * self.arr_row
+ 363 |                 # row_end_idx = min(row_start_id + self.arr_row, self.Sr)
+ 364 |                 row_end_idx = min(row_start_id + self.arr_row, self.filter_op_mat.shape[0])
+ 365 |                 row_delta = self.arr_row - (row_end_idx - row_start_id)
+ 366 | 
+ 367 |                 col_start_id = fc * self.arr_col
+ 368 |                 col_end_idx = min(col_start_id + self.arr_col, self.Sc)
+ 369 |                 col_delta = self.arr_col - (col_end_idx - col_start_id)
+ 370 | 
+ 371 |                 this_fold_demand = \
+ 372 |                     self.filter_op_mat[row_start_id:row_end_idx, col_start_id: col_end_idx]
+ 373 |                 self.filter_reads += this_fold_demand.shape[0] * this_fold_demand.shape[1]
+ 374 | 
+ 375 |                 # Take into account under utilization
+ 376 |                 if col_delta > 0:
+ 377 |                     null_req_mat = np.ones((this_fold_demand.shape[0], col_delta)) * -1
+ 378 |                     this_fold_demand = np.concatenate((this_fold_demand, null_req_mat), axis=1)
+ 379 | 
+ 380 |                 if row_delta > 0:
+ 381 |                     null_req_mat = np.ones((row_delta, self.arr_col)) * -1
+ 382 |                     this_fold_demand = np.concatenate((this_fold_demand, null_req_mat), axis=0)
+ 383 | 
+ 384 |                 # The filters are needed to be filled in reverse order to ensure that
+ 385 |                 # top element is pushed in last to maintain alignment with the input elements
+ 386 |                 this_fold_demand = np.flip(this_fold_demand, 0)
+ 387 | 
+ 388 |                 sum_sparse = sum(list(row).count(-1) for row in this_fold_demand)
+ 389 | 
+ 390 |                 # Time for inputs to stream and the partial sums to drain out
+ 391 |                 this_fold_demand = np.concatenate((this_fold_demand, inter_fold_gap_suffix_mat),
+ 392 |                                                   axis=0)
+ 393 | 
+ 394 |                 # Calculate the mapping efficiency
+ 395 |                 row_used = min(self.arr_row, row_end_idx - row_start_id)
+ 396 |                 col_used = min(self.arr_col, col_end_idx - col_start_id)
+ 397 |                 mac_used = row_used * col_used
+ 398 | 
+ 399 |                 # mapping_eff_this_fold = mac_used / (self.arr_row * self.arr_col)
+ 400 |                 mapping_eff_this_fold = \
+ 401 |                     ((self.arr_row * self.arr_col) - sum_sparse) / (self.arr_row * self.arr_col)
+ 402 | 
+ 403 |                 cycles_this_fold = this_fold_demand.shape[0] + this_fold_demand.shape[1] - 1
+ 404 |                 compute_cycles_this_fold = mac_used * self.T
+ 405 |                 compute_util_this_fold = \
+ 406 |                     compute_cycles_this_fold / (self.arr_row * self.arr_col * cycles_this_fold)
+ 407 | 
+ 408 |                 self.mapping_efficiency_per_fold.append(mapping_eff_this_fold)
+ 409 |                 self.compute_utility_per_fold.append(compute_util_this_fold)
+ 410 | 
+ 411 |                 filter_demand_matrix_list.append(this_fold_demand)
+ 412 |                 #if fr == 0 and fc == 0:
+ 413 |                 #    self.filter_demand_matrix = this_fold_demand
+ 414 |                 #else:
+ 415 |                 #    self.filter_demand_matrix = \
+ 416 |                 #       np.concatenate((self.filter_demand_matrix, this_fold_demand), axis=0)
+ 417 |         
+ 418 |         self.filter_demand_matrix = np.concatenate(filter_demand_matrix_list)
+ 419 | 
+ 420 |         if False:
+ 421 |             if self.config.sparsity_support is True:
+ 422 |                 self.filter_demand_matrix = \
+ 423 |                     np.concatenate((metadata_conversion_mat, self.filter_demand_matrix), axis=0)
+ 424 | 
+ 425 |         # No skew needed in filters for weight stationary
+
+===== get_prefetch_matrices =====
+
+ 511 |     def get_prefetch_matrices(self):
+ 512 |         """
+ 513 |         Method to get ifmap and filter prefetch matrices.
+ 514 |         """
+ 515 |         if not self.prefetch_mat_ready_flag:
+ 516 |             self.create_prefetch_matrices()
+ 517 | 
+ 518 |         return self.ifmap_prefetch_matrix, self.filter_prefetch_matrix
+
+===== get_demand_matrices =====
+
+ 551 |     def get_demand_matrices(self):
+ 552 |         """
+ 553 |         Method to get ifmap, filter and ofmap demand matrices.
+ 554 |         """
+ 555 |         if not self.demand_mat_ready_flag:
+ 556 |             self.create_demand_matrices()
+ 557 | 
+ 558 |         return self.ifmap_demand_matrix, self.filter_demand_matrix, self.ofmap_demand_matrix
+
+SOURCE: /Users/xoaryaa/Downloads/LoRA/reseach-tools/scale-sim-upstream-numpy-compat/scalesim/memory/read_buffer.py
+
+===== set_fetch_matrix =====
+
+ 145 |     def set_fetch_matrix(self, fetch_matrix_np):
+ 146 |         """
+ 147 |         Method to set the fetch matrix responsible for prefetching from the DRAM.
+ 148 |         """
+ 149 |         # The operand matrix determines what to pre-fetch into both active and prefetch buffers
+ 150 |         # In 'user' mode, this will be set in the set_params
+ 151 | 
+ 152 |         num_elems = fetch_matrix_np.shape[0] * fetch_matrix_np.shape[1]
+ 153 |         num_lines = int(math.ceil(num_elems / self.req_gen_bandwidth))
+ 154 |         self.fetch_matrix = np.ones((num_lines, self.req_gen_bandwidth)) * -1
+ 155 | 
+ 156 |         # Put stuff into the fetch matrix
+ 157 |         # This is done to ensure that there is no shape mismatch
+ 158 |         # Not sure if this is the optimal way to do it or not
+ 159 |         for i in range(num_elems):
+ 160 |             src_row = math.floor(i / fetch_matrix_np.shape[1])
+ 161 |             src_col = math.floor(i % fetch_matrix_np.shape[1])
+ 162 | 
+ 163 |             dest_row = math.floor(i / self.req_gen_bandwidth)
+ 164 |             dest_col = math.floor(i % self.req_gen_bandwidth)
+ 165 | 
+ 166 |             self.fetch_matrix[dest_row][dest_col] = fetch_matrix_np[src_row][src_col]
+ 167 | 
+ 168 |         # Once the fetch matrices are set, populate the data structure for faster lookups and
+ 169 |         # servicing
+ 170 |         self.prepare_hashed_buffer()

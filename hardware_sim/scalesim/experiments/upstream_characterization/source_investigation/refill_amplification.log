@@ -1,0 +1,355 @@
+
+ layer3.0.conv1
+{
+  "weights": 294912,
+  "group_size": 656,
+  "active_groups": 50,
+  "total_groups": 450,
+  "predicted_prefetch_calls": 108,
+  "predicted_request_slots": 3542400,
+  "refill_histogram": {
+    "1": 19,
+    "8": 11
+  },
+  "first_refill_events": [
+    {
+      "demand_position": 36800,
+      "demand_group": 56,
+      "old_window_start": 0,
+      "new_window_start": 50,
+      "refills": 1
+    },
+    {
+      "demand_position": 32768,
+      "demand_group": 49,
+      "old_window_start": 50,
+      "new_window_start": 0,
+      "refills": 8
+    },
+    {
+      "demand_position": 32800,
+      "demand_group": 50,
+      "old_window_start": 0,
+      "new_window_start": 50,
+      "refills": 1
+    },
+    {
+      "demand_position": 69568,
+      "demand_group": 106,
+      "old_window_start": 50,
+      "new_window_start": 100,
+      "refills": 1
+    },
+    {
+      "demand_position": 65536,
+      "demand_group": 99,
+      "old_window_start": 100,
+      "new_window_start": 50,
+      "refills": 8
+    },
+    {
+      "demand_position": 73664,
+      "demand_group": 112,
+      "old_window_start": 50,
+      "new_window_start": 100,
+      "refills": 1
+    },
+    {
+      "demand_position": 102336,
+      "demand_group": 156,
+      "old_window_start": 100,
+      "new_window_start": 150,
+      "refills": 1
+    },
+    {
+      "demand_position": 98368,
+      "demand_group": 149,
+      "old_window_start": 150,
+      "new_window_start": 100,
+      "refills": 8
+    },
+    {
+      "demand_position": 98400,
+      "demand_group": 150,
+      "old_window_start": 100,
+      "new_window_start": 150,
+      "refills": 1
+    },
+    {
+      "demand_position": 98304,
+      "demand_group": 149,
+      "old_window_start": 150,
+      "new_window_start": 100,
+      "refills": 8
+    }
+  ],
+  "measured_request_slots": 3542400,
+  "matches_measurement": true
+}
+
+ layer3.0.conv2
+{
+  "weights": 589824,
+  "group_size": 656,
+  "active_groups": 50,
+  "total_groups": 900,
+  "predicted_prefetch_calls": 468,
+  "predicted_request_slots": 15350400,
+  "refill_histogram": {
+    "1": 42,
+    "17": 25
+  },
+  "first_refill_events": [
+    {
+      "demand_position": 36800,
+      "demand_group": 56,
+      "old_window_start": 0,
+      "new_window_start": 50,
+      "refills": 1
+    },
+    {
+      "demand_position": 32768,
+      "demand_group": 49,
+      "old_window_start": 50,
+      "new_window_start": 0,
+      "refills": 17
+    },
+    {
+      "demand_position": 32800,
+      "demand_group": 50,
+      "old_window_start": 0,
+      "new_window_start": 50,
+      "refills": 1
+    },
+    {
+      "demand_position": 69568,
+      "demand_group": 106,
+      "old_window_start": 50,
+      "new_window_start": 100,
+      "refills": 1
+    },
+    {
+      "demand_position": 65536,
+      "demand_group": 99,
+      "old_window_start": 100,
+      "new_window_start": 50,
+      "refills": 17
+    },
+    {
+      "demand_position": 73664,
+      "demand_group": 112,
+      "old_window_start": 50,
+      "new_window_start": 100,
+      "refills": 1
+    },
+    {
+      "demand_position": 102336,
+      "demand_group": 156,
+      "old_window_start": 100,
+      "new_window_start": 150,
+      "refills": 1
+    },
+    {
+      "demand_position": 98368,
+      "demand_group": 149,
+      "old_window_start": 150,
+      "new_window_start": 100,
+      "refills": 17
+    },
+    {
+      "demand_position": 98400,
+      "demand_group": 150,
+      "old_window_start": 100,
+      "new_window_start": 150,
+      "refills": 1
+    },
+    {
+      "demand_position": 98304,
+      "demand_group": 149,
+      "old_window_start": 150,
+      "new_window_start": 100,
+      "refills": 17
+    }
+  ],
+  "measured_request_slots": 15350400,
+  "matches_measurement": true
+}
+
+ layer4.0.conv1
+{
+  "weights": 1179648,
+  "group_size": 656,
+  "active_groups": 50,
+  "total_groups": 1799,
+  "predicted_prefetch_calls": 1512,
+  "predicted_request_slots": 49593600,
+  "refill_histogram": {
+    "1": 76,
+    "35": 41
+  },
+  "first_refill_events": [
+    {
+      "demand_position": 36800,
+      "demand_group": 56,
+      "old_window_start": 0,
+      "new_window_start": 50,
+      "refills": 1
+    },
+    {
+      "demand_position": 32768,
+      "demand_group": 49,
+      "old_window_start": 50,
+      "new_window_start": 1,
+      "refills": 35
+    },
+    {
+      "demand_position": 40896,
+      "demand_group": 62,
+      "old_window_start": 1,
+      "new_window_start": 51,
+      "refills": 1
+    },
+    {
+      "demand_position": 69568,
+      "demand_group": 106,
+      "old_window_start": 51,
+      "new_window_start": 101,
+      "refills": 1
+    },
+    {
+      "demand_position": 66240,
+      "demand_group": 100,
+      "old_window_start": 101,
+      "new_window_start": 52,
+      "refills": 35
+    },
+    {
+      "demand_position": 73664,
+      "demand_group": 112,
+      "old_window_start": 52,
+      "new_window_start": 102,
+      "refills": 1
+    },
+    {
+      "demand_position": 102336,
+      "demand_group": 156,
+      "old_window_start": 102,
+      "new_window_start": 152,
+      "refills": 1
+    },
+    {
+      "demand_position": 99648,
+      "demand_group": 151,
+      "old_window_start": 152,
+      "new_window_start": 103,
+      "refills": 35
+    },
+    {
+      "demand_position": 106432,
+      "demand_group": 162,
+      "old_window_start": 103,
+      "new_window_start": 153,
+      "refills": 1
+    },
+    {
+      "demand_position": 135104,
+      "demand_group": 205,
+      "old_window_start": 153,
+      "new_window_start": 203,
+      "refills": 1
+    }
+  ],
+  "measured_request_slots": 49593600,
+  "matches_measurement": true
+}
+
+ layer4.0.conv2
+{
+  "weights": 2359296,
+  "group_size": 656,
+  "active_groups": 50,
+  "total_groups": 3597,
+  "predicted_prefetch_calls": 8417,
+  "predicted_request_slots": 276077600,
+  "refill_histogram": {
+    "1": 180,
+    "71": 116
+  },
+  "first_refill_events": [
+    {
+      "demand_position": 36800,
+      "demand_group": 56,
+      "old_window_start": 0,
+      "new_window_start": 50,
+      "refills": 1
+    },
+    {
+      "demand_position": 32768,
+      "demand_group": 49,
+      "old_window_start": 50,
+      "new_window_start": 3,
+      "refills": 71
+    },
+    {
+      "demand_position": 40896,
+      "demand_group": 62,
+      "old_window_start": 3,
+      "new_window_start": 53,
+      "refills": 1
+    },
+    {
+      "demand_position": 69568,
+      "demand_group": 106,
+      "old_window_start": 53,
+      "new_window_start": 103,
+      "refills": 1
+    },
+    {
+      "demand_position": 67520,
+      "demand_group": 102,
+      "old_window_start": 103,
+      "new_window_start": 56,
+      "refills": 71
+    },
+    {
+      "demand_position": 73664,
+      "demand_group": 112,
+      "old_window_start": 56,
+      "new_window_start": 106,
+      "refills": 1
+    },
+    {
+      "demand_position": 102336,
+      "demand_group": 156,
+      "old_window_start": 106,
+      "new_window_start": 156,
+      "refills": 1
+    },
+    {
+      "demand_position": 102272,
+      "demand_group": 155,
+      "old_window_start": 156,
+      "new_window_start": 109,
+      "refills": 71
+    },
+    {
+      "demand_position": 106432,
+      "demand_group": 162,
+      "old_window_start": 109,
+      "new_window_start": 159,
+      "refills": 1
+    },
+    {
+      "demand_position": 104256,
+      "demand_group": 158,
+      "old_window_start": 159,
+      "new_window_start": 112,
+      "refills": 71
+    }
+  ],
+  "measured_request_slots": 276077600,
+  "matches_measurement": true
+}
+
+All predictions match native measurements.
+Saved: results/source_investigation/refill_amplification.json

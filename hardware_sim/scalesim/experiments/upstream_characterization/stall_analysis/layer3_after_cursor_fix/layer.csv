@@ -1,0 +1,2 @@
+Layer Name, M, N, K, Sparsity,
+layer3.0.conv2,36,256,2304,1:1,

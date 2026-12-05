@@ -1,0 +1,91 @@
+{
+  "layer": "layer3.0.conv2",
+  "raw_operand_stalls_may_overlap": {
+    "IFMAP": 0,
+    "FILTER": 65238,
+    "OFMAP": 0
+  },
+  "critical_stall_attribution": {
+    "FILTER": 65238
+  },
+  "total_attributed_stalls": 65238,
+  "unique_filter_addresses_fetched": 65408,
+  "expected_weight_positions": 589824,
+  "most_common_cursor_positions": [
+    [
+      205,
+      467
+    ],
+    [
+      0,
+      1
+    ]
+  ],
+  "first_ten_prefetches": [
+    {
+      "call": 1,
+      "cursor": 0,
+      "first_address": 10000000,
+      "last_address": 10145663
+    },
+    {
+      "call": 2,
+      "cursor": 205,
+      "first_address": 10074242,
+      "last_address": 10072448
+    },
+    {
+      "call": 3,
+      "cursor": 205,
+      "first_address": 10074242,
+      "last_address": 10072448
+    },
+    {
+      "call": 4,
+      "cursor": 205,
+      "first_address": 10074242,
+      "last_address": 10072448
+    },
+    {
+      "call": 5,
+      "cursor": 205,
+      "first_address": 10074242,
+      "last_address": 10072448
+    },
+    {
+      "call": 6,
+      "cursor": 205,
+      "first_address": 10074242,
+      "last_address": 10072448
+    },
+    {
+      "call": 7,
+      "cursor": 205,
+      "first_address": 10074242,
+      "last_address": 10072448
+    },
+    {
+      "call": 8,
+      "cursor": 205,
+      "first_address": 10074242,
+      "last_address": 10072448
+    },
+    {
+      "call": 9,
+      "cursor": 205,
+      "first_address": 10074242,
+      "last_address": 10072448
+    },
+    {
+      "call": 10,
+      "cursor": 205,
+      "first_address": 10074242,
+      "last_address": 10072448
+    }
+  ],
+  "filter_backing_traffic": {
+    "request_slots": 15350400,
+    "valid_requests": 15275648,
+    "prefetch_calls": 468
+  }
+}

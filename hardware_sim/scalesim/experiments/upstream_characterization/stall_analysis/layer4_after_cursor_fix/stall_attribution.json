@@ -1,0 +1,123 @@
+{
+  "layer": "layer4.0.conv2",
+  "raw_operand_stalls_may_overlap": {
+    "IFMAP": 0,
+    "FILTER": 1624304,
+    "OFMAP": 0
+  },
+  "critical_stall_attribution": {
+    "FILTER": 1624304
+  },
+  "total_attributed_stalls": 1624304,
+  "unique_filter_addresses_fetched": 2359296,
+  "expected_weight_positions": 2359296,
+  "most_common_cursor_positions": [
+    [
+      204,
+      3
+    ],
+    [
+      1228,
+      3
+    ],
+    [
+      2252,
+      3
+    ],
+    [
+      3276,
+      3
+    ],
+    [
+      4300,
+      3
+    ],
+    [
+      5324,
+      3
+    ],
+    [
+      6348,
+      3
+    ],
+    [
+      7372,
+      3
+    ],
+    [
+      8396,
+      3
+    ],
+    [
+      9420,
+      3
+    ]
+  ],
+  "first_ten_prefetches": [
+    {
+      "call": 1,
+      "cursor": 204,
+      "first_address": 10000000,
+      "last_address": 10290815
+    },
+    {
+      "call": 2,
+      "cursor": 409,
+      "first_address": 10000512,
+      "last_address": 10291327
+    },
+    {
+      "call": 3,
+      "cursor": 614,
+      "first_address": 10001024,
+      "last_address": 10291839
+    },
+    {
+      "call": 4,
+      "cursor": 819,
+      "first_address": 10001536,
+      "last_address": 10292351
+    },
+    {
+      "call": 5,
+      "cursor": 1024,
+      "first_address": 10002048,
+      "last_address": 10292863
+    },
+    {
+      "call": 6,
+      "cursor": 1228,
+      "first_address": 10002560,
+      "last_address": 10293375
+    },
+    {
+      "call": 7,
+      "cursor": 1433,
+      "first_address": 10003072,
+      "last_address": 10293887
+    },
+    {
+      "call": 8,
+      "cursor": 1638,
+      "first_address": 10003584,
+      "last_address": 10294399
+    },
+    {
+      "call": 9,
+      "cursor": 1843,
+      "first_address": 10004096,
+      "last_address": 10294911
+    },
+    {
+      "call": 10,
+      "cursor": 2048,
+      "first_address": 10294912,
+      "last_address": 10585727
+    }
+  ],
+  "filter_backing_traffic": {
+    "request_slots": 276885600,
+    "valid_requests": 275800832,
+    "prefetch_calls": 8417
+  }
+}
