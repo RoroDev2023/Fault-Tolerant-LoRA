@@ -1,0 +1,7 @@
+
+GEMM-only experiment summary
+original                   cycles=3,426,191 incl_prefetch_serial_sum=3,437,963 overhead=0.00%
+clustered+lora             cycles=3,585,552 incl_prefetch_serial_sum=3,609,604 overhead=4.65%
+clustered+faults+lora      cycles=3,585,552 incl_prefetch_serial_sum=3,609,604 overhead=4.65%
+Saved results/upstream_sram_sweep/ws64x64_128k_bw160_20261205_143430/comparison.csv and results/upstream_sram_sweep/ws64x64_128k_bw160_20261205_143430/layer_comparison.csv
+WARNING: not yet a codebook/fault timing simulation; layer summations ignore graph overlap.

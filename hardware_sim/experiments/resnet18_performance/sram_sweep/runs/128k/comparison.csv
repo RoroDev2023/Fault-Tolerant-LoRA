@@ -1,0 +1,4 @@
+scenario,serial_sum_total_cycles,serial_sum_prefetch_inclusive_cycles,overhead_percent_vs_original,scope
+original,3426191,3437963,0.0,dense GEMM + LoRA GEMM only; NOT compressed-memory or fault cycles
+clustered+lora,3585552,3609604,4.6513,dense GEMM + LoRA GEMM only; NOT compressed-memory or fault cycles
+clustered+faults+lora,3585552,3609604,4.6513,dense GEMM + LoRA GEMM only; NOT compressed-memory or fault cycles

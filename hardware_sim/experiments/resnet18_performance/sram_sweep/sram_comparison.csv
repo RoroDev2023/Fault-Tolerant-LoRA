@@ -1,0 +1,3 @@
+sram_kib_per_operand,original_cycles,clustered_dense_equivalent_cycles,clustered_lora_cycles,additional_lora_cycles,lora_overhead_percent,baseline_stall_cycles,baseline_nonstall_cycles,baseline_stall_percent,overall_utilization_percent,compute_utilization_percent,mapping_efficiency_percent
+64,5917558,5917558,6076919,159361,2.6930196543912155,5314977,602581,89.81706643179501,1.3743042315766065,4.54803699427421,99.94859762042044
+128,3426191,3426191,3585552,159361,4.651258496680422,2823610,602581,82.41250998557874,2.373634452953732,4.968904198364777,99.91122019686001

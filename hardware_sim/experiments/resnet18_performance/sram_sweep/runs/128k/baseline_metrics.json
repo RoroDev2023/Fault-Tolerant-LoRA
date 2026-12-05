@@ -1,0 +1,13 @@
+{
+  "scope": "original ResNet-18 GEMM-only; serial layer summation, not physical inference latency",
+  "total_cycles": 3426191,
+  "prefetch_inclusive_serial_cycles": 3437963,
+  "cycle_weighted_overall_utilization_percent": 2.373634452953732,
+  "cycle_weighted_compute_utilization_percent": 4.968904198364777,
+  "cycle_weighted_mapping_efficiency_percent": 99.91122019686001,
+  "total_layer_stall_cycles": 2823610,
+  "layer_count": 21,
+  "config_path": "/Users/xoaryaa/Downloads/LoRA/reseach-tools/Fault-Tolerant-LoRA-scalesim-fix/results/upstream_sram_sweep/ws64x64_128k_bw160_20261205_143430/provenance/config.cfg",
+  "workload_path": "/Users/xoaryaa/Downloads/LoRA/reseach-tools/Fault-Tolerant-LoRA-scalesim-fix/hardware_sim/scalesim/workloads/original_gemm.csv",
+  "note": "A high stall ratio requires memory-model validation; clustering/fault effects are not modeled"
+}
