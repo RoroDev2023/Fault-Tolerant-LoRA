@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import unittest.mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
@@ -22,6 +23,7 @@ import torch  # noqa: E402
 from fault_lora.evaluation import inkling2_hpc_tasks as T  # noqa: E402
 
 SHELL_FILES = sorted(ROOT.glob("hpc/*.sh")) + sorted(ROOT.glob("hpc/*.sbatch"))
+ARRAY_JOBS = ("03_faults.sbatch", "03a_patterns.sbatch", "03b_eval.sbatch")
 
 
 def fake_result(t, accuracies, flips=7):
@@ -53,9 +55,36 @@ class GridTests(unittest.TestCase):
             T.task(55)
 
     def test_sbatch_array_matches_grid(self):
-        text = (ROOT / "hpc" / "03_faults.sbatch").read_text()
-        self.assertEqual(re.search(r"^#SBATCH --array=(\S+)$", text, re.M).group(1), T.array_spec())
+        for name in ARRAY_JOBS:
+            text = (ROOT / "hpc" / name).read_text()
+            self.assertEqual(re.search(r"^#SBATCH --array=(\S+)$", text, re.M).group(1), T.array_spec(), name)
         self.assertEqual(T.array_spec(), "0-54")
+
+    def test_index_mapping_identical_in_03a_and_03b(self):
+        """Both array scripts pass $SLURM_ARRAY_TASK_ID unchanged as --index, and both commands resolve it with the same
+        function to the same grid task and the same <task name> directory (patterns/ for 03a, faults/ for 03b)."""
+        import importlib.util
+
+        calls = {}
+        for name, command in (("03a_patterns.sbatch", "pattern-task"), ("03b_eval.sbatch", "eval-task"), ("03_faults.sbatch", "fault-task")):
+            lines = [l for l in (ROOT / "hpc" / name).read_text().splitlines() if l.startswith("python scripts/hpc_inkling2.py")]
+            self.assertEqual(lines, [f'python scripts/hpc_inkling2.py {command} --index "${{SLURM_ARRAY_TASK_ID:?not an array task}}"'], name)
+            calls[command] = lines[0]
+        spec = importlib.util.spec_from_file_location("hpc_inkling2_cli", ROOT / "scripts" / "hpc_inkling2.py")
+        cli = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cli)
+        from fault_lora.evaluation import inkling2_hpc_patterns as P
+
+        for index in range(len(T.task_grid())):
+            resolved = {}
+            for command in calls:
+                args = cli.argparse.Namespace(index=None)
+                with unittest.mock.patch.dict(os.environ, {"SLURM_ARRAY_TASK_ID": str(index)}):
+                    resolved[command] = cli.array_task(args)
+            self.assertEqual(resolved["pattern-task"], resolved["eval-task"])
+            self.assertEqual(resolved["pattern-task"], resolved["fault-task"])
+            self.assertEqual(resolved["eval-task"], T.task(index))
+            self.assertEqual(P.pattern_dir("/r", resolved["pattern-task"]).name, T.task_name(resolved["eval-task"]))
 
 
 class CollectTests(unittest.TestCase):
@@ -176,12 +205,18 @@ class ShellTests(unittest.TestCase):
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
 
     def test_every_job_has_the_resources(self):
+        expected = {"01_load_check.sbatch": ("8", "128G", "01:00:00"), "02_clean.sbatch": ("8", "128G", "02:00:00"),
+                    "03_faults.sbatch": ("8", "128G", "04:00:00"), "03a_patterns.sbatch": ("8", "64G", "03:00:00"),
+                    "03b_eval.sbatch": ("8", "128G", "02:00:00")}
+        found = {}
         for path in ROOT.glob("hpc/*.sbatch"):
             text = path.read_text()
-            for line in ("#SBATCH --cpus-per-task=8", "#SBATCH --mem=128G", "common.sh"):
-                self.assertIn(line, text, path.name)
-        limits = {p.name: re.search(r"--time=(\S+)", p.read_text()).group(1) for p in ROOT.glob("hpc/*.sbatch")}
-        self.assertEqual(limits, {"01_load_check.sbatch": "01:00:00", "02_clean.sbatch": "02:00:00", "03_faults.sbatch": "04:00:00"})
+            self.assertIn("common.sh", text, path.name)
+            found[path.name] = tuple(re.search(rf"^#SBATCH --{key}=(\S+)$", text, re.M).group(1) for key in ("cpus-per-task", "mem", "time"))
+        self.assertEqual(found, expected)
+        cpu_only = {p.name for p in ROOT.glob("hpc/*.sbatch") if re.search(r"^# hpc-resources: cpu-only", p.read_text(), re.M)}
+        self.assertEqual(cpu_only, {"03a_patterns.sbatch"})
+        self.assertIn("DEPRECATED", (ROOT / "hpc" / "03_faults.sbatch").read_text())
 
     def test_submit_passes_cluster_settings(self):
         tmp = Path(tempfile.mkdtemp())
@@ -205,6 +240,26 @@ class ShellTests(unittest.TestCase):
                          f"--chdir={repo}", f"--output={tmp}/res/logs/%x-%A_%a.out"):
             self.assertIn(expected, args)
         self.assertEqual(args[-1], str(repo / "hpc" / "03_faults.sbatch"))
+
+        cpu_job = str(repo / "hpc" / "03a_patterns.sbatch")
+        refused = subprocess.run(["bash", str(repo / "hpc" / "submit.sh"), cpu_job], capture_output=True, text=True, env=env, cwd=tmp)
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertIn("set CPU_PARTITION", refused.stderr)
+        with open(repo / "hpc" / "cluster.env", "a") as handle:
+            handle.write('CPU_PARTITION=cpu-part\nCPU_SBATCH_EXTRA="--qos=cq"\n')
+        run = subprocess.run(["bash", str(repo / "hpc" / "submit.sh"), cpu_job], capture_output=True, text=True, env=env, cwd=tmp)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        args = (tmp / "args").read_text().splitlines()
+        self.assertIn("--partition=cpu-part", args)
+        self.assertIn("--qos=cq", args)
+        self.assertFalse(any(a.startswith("--gres") or a in ("--partition=gpu-part", "--qos=q1") for a in args), args)
+        self.assertIn(f"--output={tmp}/res/logs/%x-%A_%a.out", args)
+        run = subprocess.run(["bash", str(repo / "hpc" / "submit.sh"), str(repo / "hpc" / "03b_eval.sbatch"), "--dependency=afterok:123"],
+                             capture_output=True, text=True, env=env, cwd=tmp)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        args = (tmp / "args").read_text().splitlines()
+        for expected in ("--partition=gpu-part", "--gres=gpu:h100:1", "--qos=q1", "--dependency=afterok:123"):
+            self.assertIn(expected, args)
         (repo / "hpc" / "cluster.env").write_text((repo / "hpc" / "cluster.env").read_text().replace("acct1", "FILL_ME"))
         refused = subprocess.run(["bash", str(repo / "hpc" / "submit.sh"), str(repo / "hpc" / "01_load_check.sbatch")],
                                  capture_output=True, text=True, env=env, cwd=tmp)

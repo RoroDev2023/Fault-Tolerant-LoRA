@@ -4,7 +4,9 @@ Results layout under $RESULTS_DIR/inkling2/:
   setup/setup.json            checkpoint and dataset files, sizes and SHA-256 (hpc/00_setup.sh)
   load_check/                 01: logits of transformers' load vs our code path
   clean/                      02: prompt_choice.json, clean_eval.json, margins_*.json, gate.json, benchmark_*.json
-  faults/<task name>/         03: pattern.json, audit.json, result.json, margins_*.json
+  patterns/<task name>/       03a (CPU): pattern.json, audit.json, record.json (per-layer SHA-256 checksums)
+  faults/<task name>/         03b (GPU): result.json, margins_*.json
+                              (deprecated single job 03: also pattern.json and audit.json here)
   summary/                    04: tasks.csv, summary.csv/json/md
 """
 
@@ -320,11 +322,20 @@ def pattern_digest(pattern):
     return digest.hexdigest()
 
 
-def build_faulty_weights(model, source, pattern):
-    """Regenerate (checksum-verified), apply, decode and copy into the model; layers outside the pattern stay clean."""
+def build_faulty_weights(model, source, pattern, on_entry=None):
+    """Regenerate (checksum-verified), apply, decode and copy into the model; layers outside the pattern stay clean.
+
+    ``on_entry(layer, which, expert, entry)``, if given, also sees every regenerated record (after the statistics).
+    """
     change = FaultChange(source)
+
+    def hook(layer, which, expert, entry):
+        change(layer, which, expert, entry)
+        if on_entry is not None:
+            on_entry(layer, which, expert, entry)
+
     started = time.monotonic()
-    ik.write_expert_weights(model, source, pattern["layers"], pattern, on_entry=change)
+    ik.write_expert_weights(model, source, pattern["layers"], pattern, on_entry=hook)
     regions = {"all"} | {change._region(layer) for layer in pattern["layers"]}
     summary = change.summary(regions)
     totals = pattern["totals"]

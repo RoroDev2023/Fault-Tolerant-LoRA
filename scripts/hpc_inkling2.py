@@ -4,7 +4,9 @@
   load-check   transformers' load vs our code path (packed codes on CPU -> write_expert_weights) on 20 prompts
   clean        prompt-format choice on prompt-selection-500, clean test accuracy, margins, 80% gate
   benchmark    N LoRA training steps (option A or B), seconds per step and peak memory
-  fault-task   one Slurm array task: pattern, audit, faulty bf16 weights, both test sets
+  pattern-task one 03a array task (CPU only): pattern, 9-check audit, per-layer checksums -> patterns/<task>/
+  eval-task    one 03b array task (GPU): verify the 03a record, regenerate + checksum, faulty bf16 weights, both test sets
+  fault-task   DEPRECATED single-job 03 array task: pattern, audit, faulty bf16 weights, both test sets
 """
 
 import argparse
@@ -20,6 +22,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT_ROOT / "src"))
 
 from fault_lora.evaluation import inkling2_hpc as H  # noqa: E402
+from fault_lora.evaluation import inkling2_hpc_patterns as P  # noqa: E402
 from fault_lora.evaluation import inkling2_hpc_tasks as T  # noqa: E402
 
 
@@ -232,15 +235,120 @@ def cmd_benchmark(args):
           f"reserved {H.gigabytes(result['peak_memory_training']['max_reserved_bytes'])}")
 
 
+def array_task(args):
+    """The grid task of this array index (--index, else $SLURM_ARRAY_TASK_ID); the same mapping for 03, 03a and 03b."""
+    index = args.index if args.index is not None else int(os.environ["SLURM_ARRAY_TASK_ID"])
+    return T.task(index)
+
+
+def cmd_pattern_task(args):
+    from fault_lora.evaluation.inkling2_fault_audit import audit_pattern
+    from fault_lora.memory import inkling2_faults as ik
+
+    t = array_task(args)
+    out = P.pattern_dir(H.results_base(), t)
+    if (out / P.RECORD_FILE).exists():
+        print(f"{out / P.RECORD_FILE} exists; pattern task {t['index']} already done")
+        return
+    setup, inputs = _common()
+    print(f"Pattern task {t['index']}: {T.task_name(t)} (CPU only)", flush=True)
+    spec = P.task_fault_spec(t)
+    timings = {}
+    with ExitStack() as stack:
+        source = H.code_source(setup["snapshot"], stack)
+        started = time.monotonic()
+        pattern = ik.generate_pattern(source, spec, seed=t["seed"], region=t["region"])
+        timings["pattern_seconds"] = time.monotonic() - started
+        print(f"pattern: {pattern['totals']['faults']:,} faults in {timings['pattern_seconds']:.0f} s", flush=True)
+        started = time.monotonic()
+        checks = audit_pattern(source, pattern)
+        timings["audit_seconds"] = time.monotonic() - started
+        print(f"audit: all {len(checks)} checks passed in {timings['audit_seconds']:.0f} s", flush=True)
+    started = time.monotonic()
+    H.write_json(out / P.PATTERN_FILE, pattern)
+    H.write_json(out / P.AUDIT_FILE, checks)
+    checksums = P.layer_checksums(pattern)
+    digest = H.pattern_digest(pattern)
+    pattern_sha = H.sha256_file(out / P.PATTERN_FILE)
+    timings["checksum_and_write_seconds"] = time.monotonic() - started
+    record = {"task": t, "task_name": T.task_name(t), "spec": spec, "layers": pattern["layers"],
+              "layer_checksums": checksums, "layer_checksum_rule": P.__doc__.split("Per-layer checksum")[1].strip(),
+              "pattern_digest": digest, "pattern_json_sha256": pattern_sha, "audit_json_sha256": H.sha256_file(out / P.AUDIT_FILE),
+              "audit_passed": all(c["passed"] for c in checks.values()), "audit_checks": {k: c["passed"] for k, c in checks.items()},
+              "pattern_totals": pattern["totals"], "timings": timings,
+              "run_record": H.run_record("pattern_task", seeds={"pattern_seed": t["seed"], "derived_seed_rule": ik.SEED_RULE},
+                                         inputs=inputs, extra={"pattern_checksums": {"digest": digest, "records": len(pattern["record_order"]),
+                                                                                     "layers": len(checksums)}})}
+    H.write_json(out / P.RECORD_FILE, record)          # last: its presence marks the task as done
+    print(f"record: {len(checksums)} layer checksums, digest {digest[:16]}... -> {out / P.RECORD_FILE}")
+
+
+def cmd_eval_task(args):
+    from fault_lora.memory import inkling2_faults as ik
+
+    t = array_task(args)
+    base = H.results_base()
+    out = base / "faults" / T.task_name(t)
+    if (out / T.RESULT_FILE).exists():
+        print(f"{out / T.RESULT_FILE} exists; task {t['index']} already done")
+        return
+    setup, inputs = _common()
+    # Refuse before touching the GPU: no 03a record, or one that disagrees with pattern.json / the task / the checkpoint.
+    pattern, record = P.verify_pattern_record(base, t, checkpoint_files_sha256=inputs["files_sha256"])
+    record_path = P.pattern_dir(base, t) / P.RECORD_FILE
+    device = H.require_gpu()
+    H.require_gate()
+    choice = H.chosen_format()
+    snapshot = setup["snapshot"]
+    print(f"Eval task {t['index']}: {T.task_name(t)}; 03a record verified ({len(record['layer_checksums'])} layers)", flush=True)
+    timings = {}
+    with ExitStack() as stack:
+        source = H.code_source(snapshot, stack)
+        tokenizer = H.load_tokenizer(snapshot)
+        sets = H.load_sets()
+        inputs["sets_sha256"] = sets["hashes"]
+        H.reset_peak_memory(device)
+        model, timings["load_seconds"] = H.load_model(snapshot, device)
+        verifier = P.RegeneratedLayerChecksums(pattern, record["layer_checksums"])
+        change, timings["build_seconds"] = H.build_faulty_weights(model, source, pattern, on_entry=verifier)
+        verified = verifier.verify()
+        print(f"faulty weights built in {timings['build_seconds']:.0f} s; all {len(verified)} regenerated layer checksums "
+              "match the 03a record", flush=True)
+    started = time.monotonic()
+    tests = H.evaluate(model, tokenizer, sets, list(T.TEST_SETS), choice["prompt_format"], choice["label_ids"], choice["pad_id"], device)
+    timings["evaluate_seconds"] = time.monotonic() - started
+    view = H.save_margins(out, tests)
+    digest = H.pattern_digest(pattern)
+    record_sha = H.sha256_file(record_path)
+    result = {"task": t, "pipeline": "03a+03b", "prompt_format": choice["prompt_format"],
+              "accuracy": {n: v["accuracy"] for n, v in view.items()}, "details": view,
+              "pattern_totals": pattern["totals"], "pattern_digest": digest, "pattern_json_sha256": record["pattern_json_sha256"],
+              "audit_passed": record["audit_passed"], "audit_source": "03a record (not re-run in 03b)",
+              "pattern_record": {"path": str(record_path), "record_json_sha256": record_sha, "layers_verified": len(verified),
+                                 "layer_checksums": verified, "audit_utc": record["run_record"]["utc"],
+                                 "audit_slurm": record["run_record"].get("slurm", {})},
+              "fault_change": change,
+              "fault_change_units": "decoded float32 weight units (code value x block scale x amax / denominator), before the bf16 cast",
+              "timings": timings, "peak_memory": H.peak_memory(device),
+              "run_record": H.run_record("eval_task", seeds={"pattern_seed": t["seed"], "derived_seed_rule": ik.SEED_RULE},
+                                         inputs=dict(inputs, prompt_choice_sha256=H.sha256_file(base / "clean" / "prompt_choice.json"),
+                                                     pattern_record_sha256=record_sha),
+                                         extra={"pattern_checksums": {"digest": digest, "records": len(pattern["record_order"]),
+                                                                      "layers_verified": len(verified)}})}
+    H.write_json(out / T.RESULT_FILE, result)
+    for name, value in view.items():
+        print(f"{name}: accuracy {value['accuracy']:.4f} ({value['seconds']:.0f} s)")
+
+
 def cmd_fault_task(args):
+    """DEPRECATED (hpc/03_faults.sbatch): pattern, audit, build and evaluation in one GPU job. Use pattern-task + eval-task."""
     import torch
 
     from fault_lora.evaluation.inkling2_fault_audit import audit_pattern
     from fault_lora.memory import inkling2_faults as ik
-    from fault_lora.memory.device_models import device_model
 
-    index = args.index if args.index is not None else int(os.environ["SLURM_ARRAY_TASK_ID"])
-    t = T.task(index)
+    t = array_task(args)
+    index = t["index"]
     out = H.results_base() / "faults" / T.task_name(t)
     if (out / T.RESULT_FILE).exists():
         print(f"{out / T.RESULT_FILE} exists; task {index} already done")
@@ -251,10 +359,7 @@ def cmd_fault_task(args):
     setup, inputs = _common()
     snapshot = setup["snapshot"]
     print(f"Task {index}: {T.task_name(t)}", flush=True)
-    if t["mode"] == "adjacent":
-        spec = ik.fault_spec("adjacent", probability=t["setting"])
-    else:
-        spec = ik.fault_spec("device", model=device_model(T.DEVICE, 16, read_noise_ua=t["setting"]))
+    spec = P.task_fault_spec(t)
     timings = {}
     with ExitStack() as stack:
         source = H.code_source(snapshot, stack)
@@ -278,7 +383,7 @@ def cmd_fault_task(args):
     tests = H.evaluate(model, tokenizer, sets, list(T.TEST_SETS), choice["prompt_format"], choice["label_ids"], choice["pad_id"], device)
     view = H.save_margins(out, tests)
     digest = H.pattern_digest(pattern)
-    result = {"task": t, "prompt_format": choice["prompt_format"], "accuracy": {n: v["accuracy"] for n, v in view.items()},
+    result = {"task": t, "pipeline": "03 (deprecated single job)", "prompt_format": choice["prompt_format"], "accuracy": {n: v["accuracy"] for n, v in view.items()},
               "details": view, "pattern_totals": pattern["totals"], "pattern_digest": digest,
               "pattern_json_sha256": H.sha256_file(out / "pattern.json"),
               "audit_passed": all(c["passed"] for c in checks.values()), "fault_change": change,
@@ -303,11 +408,11 @@ def main(argv=None):
     bench.add_argument("--steps", type=int, required=True)
     bench.add_argument("--batch-size", type=int, default=8)
     bench.add_argument("--seed", type=int, default=42)
-    fault = sub.add_parser("fault-task")
-    fault.add_argument("--index", type=int, help="array index (default: $SLURM_ARRAY_TASK_ID)")
+    for name in ("pattern-task", "eval-task", "fault-task"):
+        sub.add_parser(name).add_argument("--index", type=int, help="array index (default: $SLURM_ARRAY_TASK_ID)")
     args = parser.parse_args(argv)
     {"setup": cmd_setup, "load-check": cmd_load_check, "clean": cmd_clean, "benchmark": cmd_benchmark,
-     "fault-task": cmd_fault_task}[args.command](args)
+     "pattern-task": cmd_pattern_task, "eval-task": cmd_eval_task, "fault-task": cmd_fault_task}[args.command](args)
 
 
 if __name__ == "__main__":

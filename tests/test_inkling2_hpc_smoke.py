@@ -163,6 +163,88 @@ class StageSmokeTests(unittest.TestCase):
         with self.assertRaises(T.IncompleteSettings):
             T.collect(self.tmp)
 
+    def test_split_pipeline_03a_03b_04(self):
+        """03a (pattern-task) -> 03b (eval-task) -> 04 on CPU; 03b refuses missing or corrupted records; same numbers as 03."""
+        from fault_lora.evaluation import inkling2_hpc as H
+        from fault_lora.evaluation import inkling2_hpc_patterns as P
+        from fault_lora.evaluation import inkling2_hpc_tasks as T
+
+        self.cli.main(["load-check"])
+        self.cli.main(["clean"])
+        gpu_calls = []
+        with mock.patch.object(H, "require_gpu", lambda *a, **k: gpu_calls.append(1) or torch.device("cpu")):
+            with self.assertRaisesRegex(P.PatternRecordError, "03a_patterns"):
+                self.cli.main(["eval-task", "--index", "0"])
+        self.assertEqual(gpu_calls, [], "03b must refuse before touching the GPU")
+        self.assertFalse((self.base / "faults" / T.task_name(T.task(0))).exists())
+
+        indices = [0, 1, 2, 3, 4, 25, 45, 50]          # one complete setting (p = 0.0009, seeds 0-4), CTT, looped, nonlooped
+        for index in indices:
+            self.cli.main(["pattern-task", "--index", str(index)])
+            out = P.pattern_dir(self.base, T.task(index))
+            record = json.loads((out / P.RECORD_FILE).read_text())
+            self.assertTrue(record["audit_passed"])
+            self.assertEqual(len(record["audit_checks"]), 9)
+            self.assertEqual(set(record["layer_checksums"]), {str(l) for l in record["layers"]})
+            self.assertEqual(record["pattern_json_sha256"], H.sha256_file(out / P.PATTERN_FILE))
+            self.assertIsNone(record["run_record"]["gpu"])
+        record_text = (P.pattern_dir(self.base, T.task(0)) / P.RECORD_FILE).read_text()
+        self.cli.main(["pattern-task", "--index", "0"])              # finished 03a task is skipped
+        self.assertEqual((P.pattern_dir(self.base, T.task(0)) / P.RECORD_FILE).read_text(), record_text)
+
+        for index in indices:
+            self.cli.main(["eval-task", "--index", str(index)])
+            t = T.task(index)
+            out = self.base / "faults" / T.task_name(t)
+            result = json.loads((out / T.RESULT_FILE).read_text())
+            record = json.loads((P.pattern_dir(self.base, t) / P.RECORD_FILE).read_text())
+            self.assertEqual(result["pipeline"], "03a+03b")
+            self.assertEqual(result["pattern_digest"], record["pattern_digest"])
+            self.assertEqual(result["pattern_record"]["layer_checksums"], record["layer_checksums"])
+            self.assertEqual(result["pattern_record"]["layers_verified"], len(record["layers"]))
+            self.assertEqual(result["fault_change"]["all"]["faults"], record["pattern_totals"]["faults"])
+            self.assertFalse((out / "pattern.json").exists() or (out / "audit.json").exists())
+            self.assertEqual({p.name for p in out.glob("margins_*.json")}, {f"margins_{n}.json" for n in T.TEST_SETS})
+
+        # corrupted fake record: one layer checksum changed -> 03b refuses, writes nothing
+        self.cli.main(["pattern-task", "--index", "30"])
+        path = P.pattern_dir(self.base, T.task(30)) / P.RECORD_FILE
+        record = json.loads(path.read_text())
+        record["layer_checksums"]["3"] = "0" * 64
+        path.write_text(json.dumps(record))
+        with self.assertRaisesRegex(P.PatternRecordError, r"checksum mismatch \[3\]"):
+            self.cli.main(["eval-task", "--index", "30"])
+        self.assertFalse((self.base / "faults" / T.task_name(T.task(30)) / T.RESULT_FILE).exists())
+
+        # 04: the complete setting is summarized; the collector script runs; a record changed after 03b is refused
+        summary, _, count = T.collect(self.tmp, partial=True)
+        self.assertEqual(count, len(indices))
+        row = next(r for r in summary["settings"] if r["label"] == "adjacent-p0.0009-all")
+        self.assertEqual((row["status"], row["seeds"]), ("complete", [0, 1, 2, 3, 4]))
+        spec = importlib.util.spec_from_file_location("collect04", ROOT / "hpc" / "04_collect.py")
+        collect04 = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(collect04)
+        self.assertEqual(collect04.main(["--results-dir", str(self.tmp), "--partial"]), 0)
+        self.assertEqual(collect04.main(["--results-dir", str(self.tmp)]), 2)          # 10 settings incomplete
+        self.assertTrue((self.base / "summary" / "summary.md").exists())
+        tasks_csv = (self.base / "summary" / "tasks.csv").read_text()
+        self.assertEqual(tasks_csv.count("03a+03b"), len(indices))
+        path = P.pattern_dir(self.base, T.task(45)) / P.RECORD_FILE
+        record = json.loads(path.read_text())
+        path.write_text(json.dumps(dict(record, pattern_digest="f" * 64)))
+        self.assertEqual(collect04.main(["--results-dir", str(self.tmp), "--partial"]), 2)
+
+        # the deprecated single job gives the same accuracies, faults and changes for the same task
+        other = self.tmp / "old"
+        for stage in ("setup", "load_check", "clean"):
+            shutil.copytree(self.base / stage, other / "inkling2" / stage)
+        with mock.patch.dict(os.environ, {"RESULTS_DIR": str(other)}):
+            self.cli.main(["fault-task", "--index", "50"])
+        old = json.loads((other / "inkling2" / "faults" / T.task_name(T.task(50)) / T.RESULT_FILE).read_text())
+        new = json.loads((self.base / "faults" / T.task_name(T.task(50)) / T.RESULT_FILE).read_text())
+        for key in ("accuracy", "pattern_digest", "fault_change", "pattern_totals", "pattern_json_sha256"):
+            self.assertEqual(old[key], new[key], key)
+
     def test_load_check_stops_on_disagreement(self):
         self.corrupt = True
         with self.assertRaises(SystemExit) as raised:

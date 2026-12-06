@@ -5165,6 +5165,10 @@ GPU, no full download. What was checked locally:
   (`tests/test_inkling2_hpc.py`, including `bash -n` and shellcheck 0.11.0);
 - results: 40/40 pass in `.venv-inkling`; in the main `.venv` the suite passes with 219 tests,
   16 skipped, and its package versions still equal the lockfile.
+- after the 03a/03b split: the 03a -> 03b -> 04 chain ran on CPU on the tiny model, including refusals on a
+  missing record and on a corrupted record (`tests/test_inkling2_hpc_smoke.py`, `tests/test_inkling2_hpc_patterns.py`).
+  Results: `tests/test_inkling2*.py` 54 passed in `.venv-inkling`; 1 skipped, the shellcheck test, because
+  shellcheck was not installed this time (`bash -n` passes). The main `.venv` suite runs 233 tests, OK, 17 skipped.
 
 **Files.**
 
@@ -5176,13 +5180,19 @@ GPU, no full download. What was checked locally:
 | `hpc/00_setup.sh` | login node: venv from `requirements-inkling.txt`; checkpoint download (without `mtp.safetensors`); SHA-256 checks; pinned SST-2 files |
 | `hpc/01_load_check.sbatch` | 1 h: transformers' load vs our code path |
 | `hpc/02_clean.sbatch` | 2 h: prompt choice, clean accuracy, 80% gate, LoRA timing benchmark |
-| `hpc/03_faults.sbatch` | 4 h per task, Slurm array 0–54 |
-| `hpc/04_collect.py` | merge array outputs; mean ± SD over the 5 patterns |
+| `hpc/03a_patterns.sbatch` | **CPU only**, 3 h per task, array 0–54: pattern, 9-check audit, per-layer SHA-256 checksums |
+| `hpc/03b_eval.sbatch` | GPU, 2 h per task, array 0–54: verify the 03a record, regenerate + checksum, faulty weights, both test sets |
+| `hpc/03_faults.sbatch` | **deprecated**: the old single GPU job (pattern + audit + evaluation, 4 h per task); still works |
+| `hpc/04_collect.py` | merge array outputs; mean ± SD over the 5 patterns; checks 03b results against their 03a records |
 | `hpc/sst2_reference/` | byte-identical copies of the three TinyBERT run records the SST-2 loader needs (`manifest.json`, `test_sets.json`, `splits.json`) |
-| `scripts/hpc_inkling2.py` | the stages: `setup`, `load-check`, `clean`, `benchmark`, `fault-task` |
+| `scripts/hpc_inkling2.py` | the stages: `setup`, `load-check`, `clean`, `benchmark`, `pattern-task` (03a), `eval-task` (03b), `fault-task` (deprecated 03) |
 | `src/fault_lora/evaluation/inkling2_hpc.py`, `inkling2_hpc_tasks.py` | run records, model loading, evaluation, faulty weights, task grid, collection |
+| `src/fault_lora/evaluation/inkling2_hpc_patterns.py` | 03a records (per-layer checksums) and their verification in 03b |
+| `scripts/profile_inkling2_fault_task.py` | times the parts of one fault task: real layer-0 codes (`--codes`) or the tiny model (`--tiny`) |
 
-Every job asks for 1 GPU (`GPU_GRES`, ≥ 80 GB; checked at start), 8 CPUs and 128 GB RAM.
+Every GPU job asks for 1 GPU (`GPU_GRES`, ≥ 80 GB; checked at start), 8 CPUs and 128 GB RAM. `03a` is marked
+`# hpc-resources: cpu-only`: `hpc/submit.sh` sends it to `CPU_PARTITION` (with `CPU_SBATCH_EXTRA`) with no `--gres`,
+asking for 8 CPUs and 64 GB RAM.
 
 Every output carries a `run_record`:
 - git commit, branch and dirty files;
@@ -5224,19 +5234,40 @@ Every output carries a `run_record`:
   4. Benchmark: 30 Option A and 10 Option B LoRA steps (batch 8, checkpointing on, chosen
      format). It reports measured seconds per step (mean and median of steps 2–N) and peak
      memory.
-- **03 faults** (array task i = `inkling2_hpc_tasks.task(i)`). Generates the pattern
-  (regenerate + checksum), runs the 9-check audit, loads the model, and writes the faulty bf16
-  weights for the region's layers; other layers stay clean. It then evaluates both test sets with
-  the chosen format and records:
+- **03a patterns** (CPU only; array task i = `inkling2_hpc_tasks.task(i)`, the same mapping as 03b).
+  Needs only 00 (it can run while 01 and 02 run). Generates the pattern (regenerate + checksum
+  storage), runs the 9-check audit, and writes `patterns/<task>/`:
+  - `pattern.json` (recipe + per-record derived seed, source fingerprint, counts, transition SHA-256);
+  - `audit.json`;
+  - `record.json`, written last: the task, one SHA-256 per layer (over that layer's records, in
+    order: `name|derived seed|source fingerprint|transitions SHA-256`), the SHA-256 of
+    `pattern.json`, the pattern digest, the audit result, timings and a run record.
+
+  A task whose `record.json` exists is skipped.
+- **03b eval** (GPU; same index mapping). **Refuses to start**, before touching the GPU, if
+  `record.json` is missing, or if `pattern.json`, the task, the region's layers or the checkpoint
+  hashes disagree with it. It also refuses if the 80% gate failed. It does **not** re-run the
+  audit. It loads the model and writes the faulty bf16 weights for the region's layers (other
+  layers stay clean). While doing so it regenerates every record from (pattern seed, record name),
+  checks it against the stored record checksum, and recomputes each layer's SHA-256 from the
+  regenerated transitions. It **stops at the first layer** whose checksum differs from the 03a
+  record. It then evaluates both test sets with the chosen format and records:
   - faulted cells and ±0 flips per region;
   - mean |change| of the decoded weight per fault and per value change, per region, in float32
-    units before the bf16 cast.
+    units before the bf16 cast;
+  - the 03a record's SHA-256 and the verified layer checksums.
 
   A task whose `result.json` exists is skipped, so resubmitting the whole array is safe.
+- **03 faults (deprecated).** The old single job: pattern, audit, build and evaluation in one GPU
+  task, writing `pattern.json` and `audit.json` next to `result.json`. It still works and gives the
+  same numbers for the same task (tested on the tiny model). Its results are marked
+  `"pipeline": "03 (deprecated single job)"`.
 - **04 collect.** Writes `summary/tasks.csv` (one row per task), `summary.csv`, `summary.json`
   and `summary.md`: mean ± SD (n − 1) over the 5 patterns per setting, for both test sets, with
   the clean accuracy on top. It **refuses (exit 2)** while any setting lacks a pattern;
-  `--partial` reports such settings as "incomplete" without numbers.
+  `--partial` reports such settings as "incomplete" without numbers. Result paths are unchanged
+  (`faults/<task>/result.json`). It also refuses (exit 2) if a 03b result no longer matches its
+  `patterns/<task>/record.json` (pattern digest, passed audit). `tasks.csv` has a `pipeline` column.
 
 **Array: 55 tasks.**
 - Adjacent p ∈ {0.0009, 0.01, 0.05, 0.10, 0.20}, region all: 25 tasks.
@@ -5247,23 +5278,61 @@ Each setting uses pattern seeds 0–4. A record's faults depend only on (seed, r
 looped and nonlooped patterns of seed s are exactly the two parts of the region-all p = 0.05
 pattern of seed s.
 
-**GPU-hour estimate.**
+**Time per task, and GPU-hour / CPU-hour estimates.**
 
-| part | per task (region all) | basis |
-|---|---:|---|
-| pattern generation | ≈ 3.5 min | 10.5–12.5 s per layer, measured on this Mac on layer 0 |
-| 9-check audit | ≈ 40 min | 115–123 s per layer, same measurement |
-| faulty-weight rebuild | ≈ 3.5 min | assumed equal to generation time |
-| CPU work subtotal | ≈ 46 min | looped ≈ 27 min, nonlooped ≈ 18 min |
+*Measured* with `scripts/profile_inkling2_fault_task.py` on real layer-0 codes on this Mac (Apple M3 Pro,
+torch 2.14.1, 5 torch threads; one run per setting, seed 0): adjacent p = 0.01 and 0.20, CTT read noise 1.29 and
+1.76 µA. The full table is in the script's output; the ranges below span the four settings.
 
-- **CPU work in total:** 45 × 46 + 5 × 27 + 5 × 18 min ≈ **38 GPU-h**. This assumes the cluster
-  CPUs match this Mac.
-- **Not measured yet:** model load and evaluation of the 2,692 test prompts. `02` records both
-  (`load_seconds` and per-set `seconds`). **If they take 15 min per task** (an assumption), the
-  total is ≈ 52 GPU-h, plus ≤ 3 h for 01 and 02.
-- **Hard ceiling** from the time limits: 55 × 4 h = 220 GPU-h.
-- About 74% of that ≈ 52 GPU-h (2,295 of 3,120 min) is CPU-only work (pattern, audit, rebuild)
-  that holds a GPU. If GPU hours are scarce, run those in a CPU-only array first.
+| part | per layer (measured) | per region-all task (× 20 layers) | runs in |
+|---|---:|---:|---|
+| pattern generation | 8.1–14.2 s | 2.7–4.7 min | 03a |
+| 9-check audit | 109–128 s | 36–43 min | 03a |
+| per-layer checksums + pattern digest + write and hash `pattern.json` | 0.005–0.007 s | < 0.2 s | 03a |
+| faulty-weight rebuild, old path (regenerate + apply + decode to bf16) | 10.3–11.6 s | 3.4–3.9 min | 03 |
+| faulty-weight rebuild with 03b's per-layer checksum verification | 8.8–13.8 s | 2.9–4.6 min | 03b |
+| clean decode only (reference) | 2.8 s | 0.9 min | — |
+| model load (`from_pretrained`, 19.5 GB) | not measured | not measured | 03b |
+| evaluation of the 2,692 test prompts | not measured | not measured | 03b |
+
+- `pattern.json` is 282–294 KB per layer, about 5.8 MB per region-all task.
+- Peak memory for one layer through the audit was 7.1 GB (RSS). The audit holds every layer's faulty packed
+  tensors at once (0.51 GB per layer), so a region-all task should peak near 17 GB. That is an estimate,
+  not a measurement; 03a asks for 64 GB.
+- With 1 torch thread instead of 5 (`--threads 1 --skip-audit`, same settings), generation took 14–26 s per
+  layer and the rebuild 15–28 s, about 1.7–2× slower. One generation (CTT 1.29 µA) took 77 s, an outlier
+  this single run does not explain. More cores help, but less than linearly; 03a asks for 8 CPUs.
+- The tiny model (`--tiny`: 6 layers × 4 experts, synthetic codes) runs every stage of a region-all task,
+  including load and evaluation, in under 0.6 s. That checks the code path only; its seconds do not scale.
+- **Model load and evaluation are unmeasured.** `02` records both (`load_seconds`, per-set `seconds`). The
+  estimates below keep the earlier assumption of **15 min per task** for the two together.
+
+Task counts in layers: 45 region-all tasks × 20 + 5 looped × 12 + 5 nonlooped × 8 = 1,000 layer-tasks.
+
+| | old 03 (deprecated) | new 03a (CPU) | new 03b (GPU) |
+|---|---:|---:|---:|
+| per region-all task | 58–66 min (43–51 CPU-only + 15 assumed) | 39–47 min | 18–20 min (2.9–4.6 rebuild + 15 assumed) |
+| whole array | **49–57 GPU-h** | **33–40 task-h** on 8-CPU tasks (261–317 core-h) | **16–18 GPU-h** |
+
+- **GPU hours saved:** about 33–39 GPU-h, the pattern generation and audit that the old job ran while holding
+  a GPU.
+- **Hard ceilings** from the time limits: 03b 55 × 2 h = 110 GPU-h; 03a 55 × 3 h = 165 task-h. If `02`
+  shows load + evaluation above ~90 min, raise 03b's `--time` before submitting.
+- All CPU times assume cluster cores as fast as this Mac's. Core-hours count 8 allocated CPUs per task,
+  even though torch used 5 threads here.
+- **Does regeneration dominate 03b?** No, if the 15-min assumption for load + evaluation holds:
+  regeneration with verification is 2.9–4.6 of 18–20 min (16–23%). Of the rebuild, 2.8 s per layer is the
+  clean decode; the rest is regeneration, application and hashing. If evaluation turns out much faster,
+  regeneration would become the largest part. Faster paths that keep the pattern bit-identical (proposed,
+  **not implemented**):
+  1. regenerate the records with a pool of worker processes, since each record has its own derived seed
+     and is independent of the others; the job already holds 8 CPUs;
+  2. overlap regeneration on the CPU with `from_pretrained`, which waits on disk and the GPU;
+  3. have 03a store the faulty packed codes (0.51 GB per layer, about 10 GB per region-all task and
+     about 510 GB for the array), so that 03b only hashes and decodes them. This needs scratch space.
+
+  A GPU random generator would be faster still, but it would draw different faults. The patterns would
+  then need a new version and a new audit.
 
 **Command sequence on the cluster.** The branch was not pushed from here, so push `inkling2-mini`
 first.
@@ -5287,18 +5356,29 @@ squeue -u $USER
 grep -E "Chosen format|accuracy|WARNING|s/step" "$RESULTS_DIR"/logs/ink2-02-clean-<jobid>.out
 cat "$RESULTS_DIR/inkling2/clean/gate.json"                         # passed: true, or stop here and look
 
-hpc/submit.sh hpc/03_faults.sbatch                                  # 55 tasks; add --array=0-54%8 to cap concurrency
-squeue -u $USER                                                     # one line per running/pending task
+jid=$(hpc/submit.sh hpc/03a_patterns.sbatch --parsable)              # CPU-only array, 55 tasks (may start right after 00)
+jid=${jid%%;*}; echo "$jid"                                         # 03a array job id (--parsable may add ";cluster")
+squeue -u $USER
+ls "$RESULTS_DIR"/inkling2/patterns/*/record.json | wc -l          # 55 when done
+hpc/submit.sh hpc/03a_patterns.sbatch --array=<missing indices>     # only if some failed; finished ones are skipped
+
+hpc/submit.sh hpc/03b_eval.sbatch --dependency=afterok:"$jid"       # GPU array; starts when every 03a task succeeded
+squeue -u $USER                                                     # add --array=0-54%8 to cap concurrency
 ls "$RESULTS_DIR"/inkling2/faults/*/result.json | wc -l            # 55 when done
-hpc/submit.sh hpc/03_faults.sbatch --array=<missing indices>        # only if some failed; finished ones are skipped
+hpc/submit.sh hpc/03b_eval.sbatch --array=<missing indices>         # only if some failed; finished ones are skipped
 source .venv-inkling/bin/activate && python hpc/04_collect.py
 
 # on your own machine:
 scp -r <netid>@<transfer-host>:/scratch/<netid>/lora-fault-tolerance-results/inkling2/summary results/inkling2/hpc-summary
 ```
 
+If an 03a task fails, `afterok` leaves the whole 03b array pending with reason
+`DependencyNeverSatisfied`. Rerun the failed 03a indices, then `scancel` the pending 03b array and
+submit it again (without the dependency, or with the new 03a job id). A 03b task never runs without
+its record: it exits with an error naming the missing `record.json`.
+
 **Logs:** `$RESULTS_DIR/logs/<job-name>-<jobid>.out`, and `<job-name>-<arrayjobid>_<task>.out`
-for the array. Outputs are under `$RESULTS_DIR/inkling2/{setup,load_check,clean,faults,summary}`.
+for the arrays. Outputs are under `$RESULTS_DIR/inkling2/{setup,load_check,clean,patterns,faults,summary}`.
 
 **Open, needs cluster information:**
 - **Slurm settings:** account, partition and GPU gres or constraint names, and whether a QoS is
@@ -5311,6 +5391,8 @@ for the array. Outputs are under `$RESULTS_DIR/inkling2/{setup,load_check,clean,
   through a transfer node or interactive job.
 - **Scratch purge policy:** copy `summary/` and the run records out before files expire.
 - **Array concurrency:** the cap (`%N`) the allocation allows.
+- **CPU partition** for 03a (`CPU_PARTITION`), and whether its nodes are as fast per core as the
+  M3 Pro the timings come from.
 
 ## Next steps
 

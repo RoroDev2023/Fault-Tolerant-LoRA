@@ -6,6 +6,8 @@
 #SBATCH --mem=128G
 #SBATCH --time=04:00:00
 #SBATCH --array=0-54
+# DEPRECATED: use hpc/03a_patterns.sbatch (CPU) then hpc/03b_eval.sbatch (GPU); this job holds a GPU during
+# ~46 min of CPU-only pattern generation and audit per task. Kept working for comparison and reruns.
 # Stage 3c. Submit with: hpc/submit.sh hpc/03_faults.sbatch   (after 02; refuses if the 80% gate failed)
 # One task = one (mode, setting, region, pattern seed): src/fault_lora/evaluation/inkling2_hpc_tasks.task_grid().
 # Pattern (regenerate + checksum), 9-check audit, faulty bf16 weights, both test sets. A finished task is skipped.

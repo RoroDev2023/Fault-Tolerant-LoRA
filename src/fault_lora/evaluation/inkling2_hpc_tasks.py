@@ -24,6 +24,9 @@ PATTERN_SEEDS = (0, 1, 2, 3, 4)
 DEVICE = "ctt_maxnvm2019"
 TEST_SETS = ("sst2-validation-872", "sst2-original-test-1820")
 RESULT_FILE = "result.json"
+PATTERNS_DIR = "patterns"                     # 03a output: patterns/<task name>/record.json (inkling2_hpc_patterns)
+PATTERN_RECORD_FILE = "record.json"
+SPLIT_PIPELINE = "03a+03b"
 
 
 def task_grid():
@@ -123,7 +126,7 @@ def task_rows(results):
     for r in sorted(results, key=lambda r: r["task"]["index"]):
         t = r["task"]
         row = {"index": t["index"], "name": task_name(t), "mode": t["mode"], "setting": t["setting"], "region": t["region"],
-               "seed": t["seed"], "prompt_format": r["prompt_format"]}
+               "seed": t["seed"], "pipeline": r.get("pipeline", "03 (deprecated single job)"), "prompt_format": r["prompt_format"]}
         for name in TEST_SETS:
             row[f"acc_{name}"] = r["accuracy"][name]
         totals = r["pattern_totals"]
@@ -168,10 +171,32 @@ def format_table(summary):
     return "\n".join(lines) + "\n"
 
 
+def pattern_records(base):
+    """Names of the 03a tasks whose record.json exists under base/patterns."""
+    return sorted(path.parent.name for path in Path(base, PATTERNS_DIR).glob(f"*/{PATTERN_RECORD_FILE}"))
+
+
+def check_pattern_records(base, results):
+    """Every 03b result must still match its 03a record (pattern digest, passed audit)."""
+    for result in results:
+        if result.get("pipeline") != SPLIT_PIPELINE:
+            continue
+        path = Path(base) / PATTERNS_DIR / task_name(result["task"]) / PATTERN_RECORD_FILE
+        if not path.exists():
+            raise ValueError(f"{path} missing, but {task_name(result['task'])} was evaluated from it (03b)")
+        record = json.loads(path.read_text())
+        if record.get("pattern_digest") != result["pattern_digest"] or record.get("audit_passed") is not True:
+            raise ValueError(f"{path}: pattern digest or audit differs from the 03b result of {task_name(result['task'])}")
+
+
 def collect(results_root, *, partial=False):
-    """Merge results_root/inkling2/faults/*/result.json into tasks.csv, summary.csv/json/md under results_root/inkling2/summary."""
+    """Merge results_root/inkling2/faults/*/result.json into tasks.csv, summary.csv/json/md under results_root/inkling2/summary.
+
+    Results of the split pipeline (03a + 03b) are checked against their patterns/<task>/record.json.
+    """
     base = Path(results_root) / "inkling2"
     results = read_results(base / "faults")
+    check_pattern_records(base, results)
     clean_path = base / "clean" / "clean_eval.json"
     clean = json.loads(clean_path.read_text()) if clean_path.exists() else None
     out = base / "summary"

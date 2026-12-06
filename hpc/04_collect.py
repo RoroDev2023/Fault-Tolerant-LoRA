@@ -5,6 +5,10 @@
 
 Writes $RESULTS_DIR/inkling2/summary/{tasks.csv, summary.csv, summary.json, summary.md}. Refuses (exit 2) to
 summarize while any setting is missing one of its 5 patterns, unless --partial. Standard library only.
+
+Reads $RESULTS_DIR/inkling2/faults/<task>/result.json, written by 03b_eval (or the deprecated 03_faults). A 03b
+result must still match $RESULTS_DIR/inkling2/patterns/<task>/record.json from 03a (pattern digest, passed
+audit), otherwise it refuses (exit 2).
 """
 
 import argparse
@@ -14,7 +18,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from fault_lora.evaluation.inkling2_hpc_tasks import IncompleteSettings, collect, task_grid  # noqa: E402
+from fault_lora.evaluation.inkling2_hpc_tasks import IncompleteSettings, collect, pattern_records, task_grid  # noqa: E402
 
 
 def main(argv=None):
@@ -29,7 +33,11 @@ def main(argv=None):
     except IncompleteSettings as error:
         print(f"{error}\n(tasks.csv was written; rerun the missing array indices, or use --partial)", file=sys.stderr)
         return 2
-    print(f"{count} of {len(task_grid())} tasks found\n")
+    except ValueError as error:
+        print(f"ERROR: {error}", file=sys.stderr)
+        return 2
+    records = pattern_records(Path(args.results_dir) / "inkling2")
+    print(f"{count} of {len(task_grid())} tasks found; {len(records)} 03a pattern records\n")
     print(table)
     if summary["incomplete"]:
         print("Incomplete:\n  " + "\n  ".join(summary["incomplete"]))
