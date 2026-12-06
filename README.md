@@ -4797,6 +4797,121 @@ The full offline suite passes **173 tests**.
 - **Scope:** ResNet-18 only (no TinyBERT), sorted mapping only, and the cell-only condition was
   not trained.
 
+## Step 15a: Inkling 2 Mini setup
+
+**Purpose:** add a third model, Inkling 2 Mini
+([`thinkingmachines/Inkling-2-Mini`](https://huggingface.co/thinkingmachines/Inkling-2-Mini),
+Apache-2.0, revision `fcd43a4241eb71e9f56f5f4d4bb125438cc613d9`), text only. Part 1 is setup
+only. No weights were downloaded, nothing ran on a GPU, and nothing was trained or evaluated.
+(Named 15a because Step 14a is the CTT step above.)
+
+**Environment.** A separate `.venv-inkling` (git-ignored), from `requirements-inkling.txt`:
+torch 2.14.1, transformers 5.26.0, accelerate 1.16.0, safetensors 0.8.0, datasets 5.2.0,
+huggingface_hub 2.6.0, numpy 2.4.6, peft 0.22.0, tokenizers 0.23.3 (Python 3.11.4). The main
+`.venv` was not touched: its `pip freeze` is byte-identical before and after, and its full
+suite still passes (183 tests, 4 skipped; the skips are the tiny-model tests, which need
+transformers ≥ 5.24).
+
+```bash
+/usr/local/bin/python3.11 -m venv .venv-inkling
+.venv-inkling/bin/pip install -r requirements-inkling.txt
+.venv-inkling/bin/python scripts/inspect_inkling2.py          # metadata + headers only
+.venv-inkling/bin/python -m unittest tests.test_inkling2_tiny tests.test_inkling2_budget
+.venv/bin/python scripts/estimate_fault_rate.py --model inkling2-mini --budget-mb 128
+```
+
+**Inspection (`scripts/inspect_inkling2.py`).** It downloads only the config, generation,
+processor, tokenizer, index and quant-config files and the model card. It reads the
+safetensors headers through HTTP range requests and builds
+`Inkling2LoopForConditionalGeneration` on the meta device. Every tensor, with its group, layer,
+loop placement and checkpoint dtype, goes to `results/inkling2/architecture.json`. The counts the
+budget estimate needs go to the committed `configs/inkling2_mini_inventory.json`.
+
+| group (transformers names) | params | tensors |
+|---|---:|---:|
+| attention projections (q, k, v, o, output gate, sink, relative-state) | 645,414,912 | 168 |
+| MoE expert weights | 24,461,180,928 | 48 |
+| MoE router | 7,077,888 | 24 |
+| shared / dense MLP | 0 | 0 |
+| norms | 216,576 | 106 |
+| token embedding | 463,159,296 | 1 |
+| lm_head (not tied) | 460,933,632 | 1 |
+| vision tower | 292,041,728 | 420 |
+| multimodal projector | 26,214,400 | 2 |
+| other (loop message gates 28.3M, short convolutions, attention-residual queries, relative-position tables) | 30,173,184 | 321 |
+| **total** | **26,386,412,544** | |
+| **text path** (total minus vision tower and projector) | **26,068,156,416** | |
+
+- **Loop:** layers 6–17 (12 layers) run 3 passes, and 0–5 and 18–23 run once, giving 48 layer
+  visits. Text-path params: looped layers 12,586,129,920; pre-loop 6,278,906,880; post-loop
+  6,278,909,184; outside the layers (embedding, lm_head, final norm, residual queries)
+  924,210,432. The loop iterates the same `nn.Module` objects, so no weights are copied. Loop
+  layers have extra rank-64 message gates.
+- **Experts:** fused 3-D tensors per layer: `gate_up_proj [128, 2304, 2304]` and
+  `down_proj [128, 2304, 1152]` (2 × 24 = 48 tensors, or 6,144 matrices if split per expert).
+  There are 128 experts per layer, 8 active per token, and no shared expert. The router weight is
+  [128, 2304] and runs in fp32, with a 128-entry bias buffer.
+- **Checkpoint (one 19,525,870,752-byte file, plus `mtp.safetensors`):**
+  - Experts in layers 0–19 are **NVFP4**: U8 with two FP4 values per byte (`w13 [128, 2304, 1152]`).
+    Each has an F8_E4M3 scale per 16 values, a per-expert F32 `amax`, and an F32 outer-scale
+    denominator.
+  - Experts in layers 20–23 are **MXFP8**: F8_E4M3 weights with a U8 scale per 32 input values.
+    `hf_quant_config.json` lists the weight block as [32, 32].
+  - Every other weight is BF16, except the F32 attention-residual queries and router bias, and
+    none has a scale tensor.
+  - There is no official bf16 checkpoint. The model card describes only this mixed NVFP4/MXFP8
+    checkpoint, and the thinkingmachines HF account has no other Inkling-2-Mini repo.
+  - `mtp.safetensors` (317,897,872 BF16 params) is a multi-token-prediction head that the
+    transformers classes do not load.
+- **Active params** (text path, lm_head included): 3.14 B with the embedding counted once per
+  physical layer, and +1.12 B per extra loop pass, giving 5.38 B effective. The card states 3.4 B
+  active, about 1.0 B per extra pass, and 5.4 B effective. The effective total matches, but I
+  could not reproduce the card's split into active and per-pass.
+
+**Tiny test model (`src/fault_lora/models/inkling2_tiny.py`).** The same
+`Inkling2LoopTextConfig` / `Inkling2LoopForCausalLM`, with hidden size 64, 4 experts (2 active),
+6 layers with layers 2–3 looped 3×, sliding and full attention inside and outside the loop, and
+vocabulary 256. `tests/test_inkling2_tiny.py` builds it on CPU and runs random token IDs. It
+checks the visit order (10 visits), finite logits, that every pass of a looped layer sees the
+same module and the same parameter objects (`is` and `data_ptr`), and that no parameter storage
+is duplicated. 4/4 pass in `.venv-inkling`. A peft 0.22.0 smoke test on this model attached LoRA
+to the attention linears and, through `target_parameters`, to the fused expert tensors.
+Gradients reached every adapter and the logits at initialization were unchanged. This was not
+committed as a test.
+
+**Budget (`scripts/estimate_fault_rate.py --model inkling2-mini`).**
+`fault_rate_estimate.py` is pinned by hash in the Step 13b/14a/14b run records, so it is
+unchanged. The new `fault_lora/memory/inventory_fault_rate.py` adds inventory models and runs
+the Step 13a `main` for them. The weight count comes from the inventory, so there is no
+encoding and level use is uniform only. With the defaults (k = 16, 4 index bits):
+
+- **Default scope** (attention + experts + router): N = 25,113,673,728, requiring
+  100,454,694,912 bits = 11,975.1 MB.
+
+  | b (levels) | cells needed | min MB slc-area | min MB capacity |
+  |---|---:|---:|---:|
+  | 1 (2) | 100,454,694,912 | 11,975.1 | 11,975.1 |
+  | 2 (4) | 50,227,347,456 | 5,987.6 | 11,975.1 |
+  | 3 (8) | 33,484,898,304 | 3,991.7 | 11,975.1 |
+  | 4 (16) | 25,113,673,728 | 2,993.8 | 11,975.1 |
+
+  **Nothing fits at 2, 128 or 1024 MB under either meaning**: the best headroom is 0.0007×,
+  0.043× and 0.342× respectively, all at b = 4, slc-area. Of the compared budgets, only
+  4096 MB fits, with slc-area and b ≥ 3; under capacity nothing below 11,975 MB fits.
+- **Reported separately** (min MB slc-area at b = 1/4; capacity is the b = 1 value at every b):
+  - token embedding (463,159,296): 220.9 / 55.2 MB;
+  - lm_head (460,933,632): 219.8 / 54.9 MB;
+  - other text matrices (30,071,808): 14.3 / 3.6 MB;
+  - scope + embedding + lm_head (26,037,766,656): 12,415.8 / 3,103.9 MB.
+- **Regression check:** before and after the change, `resnet18`, `tinybert-linear-emb` and
+  `tinybert-linear` at `--budget-mb 128` and `2` give byte-identical `report.txt`,
+  `budgets.csv`, `fault_probabilities.csv` and stdout. `report.json` is identical except for the
+  recorded hash of `scripts/estimate_fault_rate.py`, which no earlier run record pins.
+
+**Open for Part 2:** how to cluster the expert tensors (per fused tensor, per expert, or reuse the
+16-value FP4 code of layers 0–19 directly); where the block scales, router and loop gates are
+stored; whether to dequantize to bf16 or work from the NVFP4 values; and an evaluation set.
+
 ## Next steps
 
 9. **Remaining ResNet-18 comparisons:** Step 9b covered matched clean and

@@ -28,3 +28,6 @@ Thumbs.db
 /data/
 /results/
 /checkpoints/
+
+# Separate Inkling 2 Mini environment (requirements-inkling.txt)
+/.venv-inkling/

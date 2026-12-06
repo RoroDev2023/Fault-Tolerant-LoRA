@@ -1,0 +1,81 @@
+{
+  "model": "inkling2-mini",
+  "repo": "thinkingmachines/Inkling-2-Mini",
+  "revision": "fcd43a4241eb71e9f56f5f4d4bb125438cc613d9",
+  "generated_by": "scripts/inspect_inkling2.py",
+  "transformers_version": "5.26.0",
+  "config_sha256": "a7a349601f0984c4abf999c480ef775d8567d21f5f84b4e8a3e035b44f288dc2",
+  "total_params": 26386412544,
+  "text_path_params": 26068156416,
+  "group_totals": {
+    "attention_projections": 645414912,
+    "moe_experts": 24461180928,
+    "moe_router": 7077888,
+    "dense_mlp": 0,
+    "norms": 216576,
+    "token_embedding": 463159296,
+    "lm_head": 460933632,
+    "vision_tower": 292041728,
+    "multimodal_projector": 26214400,
+    "other": 30173184
+  },
+  "loop": {
+    "loop_layer_index_start": 6,
+    "loop_layer_index_end": 18,
+    "loop_num_passes": 3,
+    "total_layer_visits": 48
+  },
+  "loop_split_text_path": {
+    "outside_layers": 924210432,
+    "pre_loop": 6278906880,
+    "looped": 12586129920,
+    "post_loop": 6278909184
+  },
+  "budget_scopes": {
+    "text_matrices": {
+      "description": "Default fault scope: every 2-D/3-D weight matrix of the text path in attention, MoE experts, MoE router and dense MLP (none in this model). Vision tower, projector, embedding, lm_head, norms and other small tensors excluded.",
+      "num_weights": 25113673728,
+      "num_tensors": 240,
+      "components": {
+        "attention_projections": {
+          "num_weights": 645414912,
+          "num_tensors": 168
+        },
+        "moe_experts": {
+          "num_weights": 24461180928,
+          "num_tensors": 48
+        },
+        "moe_router": {
+          "num_weights": 7077888,
+          "num_tensors": 24
+        },
+        "dense_mlp": {
+          "num_weights": 0,
+          "num_tensors": 0
+        }
+      },
+      "num_expert_matrices_if_split_per_expert": 6144
+    },
+    "token_embedding": {
+      "description": "model.language_model.embed_tokens.weight (vocab_size rows)",
+      "num_weights": 463159296,
+      "num_tensors": 1
+    },
+    "lm_head": {
+      "description": "lm_head.weight, unpadded_vocab_size rows (the checkpoint pads to vocab_size; padded rows dropped on load)",
+      "num_weights": 460933632,
+      "num_tensors": 1
+    },
+    "other_text_matrices": {
+      "description": "Other >=2-D text-path tensors, not in the default scope: loop message gates, short convolution kernels and weight projections, relative position tables, attention-residual queries",
+      "num_weights": 30071808,
+      "num_tensors": 277,
+      "by_role": {
+        "attention_residual_query": 138240,
+        "loop_message_gate": 28311552,
+        "relative_position_table": 393216,
+        "short_convolution": 1228800
+      }
+    }
+  }
+}

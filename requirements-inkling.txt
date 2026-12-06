@@ -1,0 +1,16 @@
+# Separate environment for Inkling 2 Mini (thinkingmachines/Inkling-2-Mini), Step 15a.
+# Install into .venv-inkling only; the main .venv (ResNet-18 / TinyBERT) stays on requirements.txt.
+# Python 3.11.4, macOS arm64, CPU only in Part 1. Inkling2Loop classes need transformers >= 5.24.
+#   /usr/local/bin/python3.11 -m venv .venv-inkling
+#   .venv-inkling/bin/pip install -r requirements-inkling.txt
+# peft 0.22.0 has no Inkling-specific code; a CPU smoke test on the tiny model (Step 15a README)
+# applied LoRA to the attention linears and, via target_parameters, to the fused 3-D expert tensors.
+torch==2.14.1
+transformers==5.26.0
+accelerate==1.16.0
+safetensors==0.8.0
+datasets==5.2.0
+huggingface_hub==2.6.0
+numpy==2.4.6
+peft==0.22.0
+tokenizers==0.23.3
