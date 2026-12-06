@@ -4912,6 +4912,248 @@ encoding and level use is uniform only. With the defaults (k = 16, 4 index bits)
 16-value FP4 code of layers 0–19 directly); where the block scales, router and loop gates are
 stored; whether to dequantize to bf16 or work from the NVFP4 values; and an evaluation set.
 
+## Step 15b: Inkling 2 Mini fault scope, codec, fault patterns, SST-2 scoring and LoRA (code only)
+
+**Purpose:** Part 2 builds everything needed to put Akshath-style memory faults on Inkling 2
+Mini and to train LoRA against them. Nothing was evaluated or trained on the real model:
+
+- no full-weight download (only layer 0's expert tensors were range-read);
+- no GPU;
+- pinned files unchanged (all code is in new sibling modules);
+- the main `.venv` unchanged: its versions still equal the lockfile, and the full suite passes
+  with 203 tests, 12 skipped (183 before, plus the 20 new tests).
+
+**Decisions (D1–D4).**
+- **D1, faulty scope:** the NVFP4 expert codes of layers 0–19 (`gate_up_proj` and `down_proj`,
+  20 × 128 experts). Each FP4 E2M1 code is one 16-level cell. There is no k-means.
+- **D2, reliable memory:** all scales (block, amax, outer), the MXFP8 experts of layers 20–23,
+  attention, router, norms, loop gates and short convolutions, embedding, lm_head and vision.
+- **D3, levels:** the codes are sorted by value, −6, −4, −3, −2, −1.5, −1, −0.5, −0, +0, +0.5, +1,
+  +1.5, +2, +3, +4, +6, giving levels 0–15.
+- **D4, base:** the native checkpoint. Faults go on the packed codes, which are then decoded as
+  code value × block scale × amax / denominator and cast to bf16.
+
+**Step 0: Akshath's device model (reused unchanged).** `device_models.ctt_model` takes the
+measured MaxNVM-2019 CTT read currents: 8 levels, mean and σ in µA at 0.8 V.
+
+- **Rebuilding 16 levels:** L0 stays as measured, L1 sits at the measured L0–L1 gap, and the rest
+  are evenly spaced inside the measured window, all with a flat programmed σ of 1.29 µA.
+- **Fault rates:** equal-tail read thresholds between neighbouring levels, with read noise added
+  in quadrature, give each level a `p_down` and a `p_up` (`LevelFaultModel`).
+- **Sampling:** `faults.generate_device_fault_pattern` draws one float64 uniform per cell and
+  compares it with the stored level's `p_down` and `p_down + p_up`.
+- **Resulting rates:**
+  - L0 is about 10⁻¹² (6.6e-13 to 5.2e-10 over read noise 0–1.76 µA);
+  - L1 only moves up, at half the rate;
+  - L15 only moves down;
+  - mean rate at equal level use: 1.18%, 3.86%, 7.02% and 12.5% for read noise 0, 0.92, 1.29
+    and 1.76 µA.
+
+This is the second fault mode (`--mode device`). The first is `--mode adjacent`: Bernoulli p
+per cell, ±1 with 50/50, boundary levels move inward (`faults.generate_fault_pattern`).
+
+**Step 1: codec (`fault_lora/memory/nvfp4_codes.py`).** It copies transformers 5.26.0
+`core_model_loading.Inkling2LoopDequantizeExperts` (E2M1 table, low nibble first, float32
+arithmetic, then `.to(dtype)`) and `Interleave(dim=1)` for `gate_up`. The gate_up rows are
+interleaved in the checkpoint (2i = gate, 2i+1 = up), while transformers stores the gates first.
+`tests/test_nvfp4_codes.py` checks:
+
+- pack/unpack round trips;
+- the 16 codes decode to the grid, including the sign of −0;
+- level↔code mapping is monotone;
+- bitwise equality with the transformers op on random data.
+
+**Step 2: real layer 0** (`scripts/fetch_inkling2_expert_slices.py`,
+`scripts/verify_inkling2_codec.py`). The range reads downloaded 573,458,376 bytes: the header
+plus the 8 tensors of layer 0's experts. Our decode and transformers' op give bit-identical bf16
+for `gate_up_proj [128, 2304, 2304]` and `down_proj [128, 2304, 1152]` (max |diff| 0.0), and
+pack(unpack) reproduces the bytes.
+
+Code use over 1,019,215,872 cells:
+
+| level | value | share | level | value | share |
+|---:|---:|---:|---:|---:|---:|
+| 0 | −6 | 5.589% | 8 | +0 | 3.435% |
+| 1 | −4 | 6.833% | 9 | +0.5 | 6.747% |
+| 2 | −3 | 7.592% | 10 | +1 | 6.397% |
+| 3 | −2 | 7.555% | 11 | +1.5 | 5.859% |
+| 4 | −1.5 | 5.861% | 12 | +2 | 7.552% |
+| 5 | −1 | 6.397% | 13 | +3 | 7.586% |
+| 6 | −0.5 | 6.748% | 14 | +4 | 6.829% |
+| 7 | −0 | 3.436% | 15 | +6 | 5.583% |
+
+±0 together are 6.87% of cells. The boundary levels hold 5.589% (level 0) and 5.583% (level 15).
+
+**Step 3: fault patterns (`fault_lora/memory/inkling2_faults.py`, `scripts/make_inkling2_fault_pattern.py`).**
+
+*How it reuses `faults.py`.* Each expert's fused tensor is a "record" in `faults.py` terms. Its
+codebook is the 16 sorted grid values and its indices are the D3 levels, so
+`generate_fault_pattern`, `generate_device_fault_pattern` and `summarize_fault_pattern` run
+unchanged.
+
+*Seeding.* Every record gets its own seed: the first 4 bytes of
+SHA-256(`fault_lora.inkling2.v1|seed|record name`). A record's faults therefore depend only on
+(seed, name). For example, the `looped` pattern is exactly the looped part of the `all` pattern.
+
+*Zero-sign flips.* A ±0 flip is counted as a fault but changes no value, and is reported
+separately (`zero_sign_flips` = faults − value_changes).
+
+*Audit.* `evaluation/inkling2_fault_audit.py` adapts the 8-check audit:
+
+1. source integrity;
+2. p = 0 gives identical codes and bf16;
+3. saved checksums, plus an independent oracle (±1 only, boundaries inward);
+4. replay does not accumulate;
+5. the same seed reproduces;
+6. a different seed gives a valid pattern;
+7. p = 1 selects every cell and handles the boundaries;
+8. the source is unchanged;
+9. per-level rates are within sampling error (z ≤ 5).
+
+| region | layers | cells |
+|---|---|---:|
+| all | 0–19 | 20,384,317,440 |
+| looped | 6–17 | 12,230,590,464 |
+| nonlooped | 0–5, 18, 19 | 8,153,726,976 |
+
+*Storage.* A sparse fault list (10 B/fault) for `all` would take:
+
+| p | faults | size |
+|---:|---:|---:|
+| 0.0009 | 18.3 M | 0.18 GB |
+| 0.01 | 203.8 M | 2.04 GB |
+| 0.05 | 1.019 B | 10.2 GB |
+| 0.10 | 2.038 B | 20.4 GB |
+| 0.20 | 4.077 B | 40.8 GB |
+
+Above about 5 GB the lists are too large, so the choice is **regenerate + checksum**.
+`pattern.json` keeps the recipe and a SHA-256 of each record's (positions, before, after), about
+215 KB per layer. `materialize` regenerates one record and refuses it if the checksum or the
+source fingerprint differs.
+
+*Measured on real layer 0* (region nonlooped, `--only-available`, seed 1500, this Mac):
+
+| | adjacent p = 0.01 | device CTT, read noise 1.29 µA |
+|---|---:|---:|
+| faults | 10,186,020 (0.9994%) | 72,095,923 (7.0737%; expected 7.0750%) |
+| value changes / ±0 flips | 9,836,111 / 349,909 | 69,287,496 / 2,808,427 |
+| at level 0 (−6) / at level 15 (+6) | 570,159 / 568,964 | 0 / 2,281,819 |
+| generation | 10.5 s | 12.5 s |
+| audit (9 checks) | all pass, max \|z\| 2.35, 115 s | all pass, max \|z\| 2.60, 123 s |
+
+**Step 4: SST-2 scoring (`fault_lora/evaluation/inkling2_sst2.py`).**
+
+- **Score:** the log-probabilities of " negative" and " positive" as the next token. margin =
+  logp(positive) − logp(negative), and the prediction is positive if margin > 0.
+- **Tokenization:**
+  - " positive" = 151180 and " negative" = 152085, each a single token;
+  - "Sentiment:" = [33673, 4177, 25];
+  - no BOS; pad = 199999 `<|endoftext|>`;
+  - left padding is done by hand, with `position_ids` computed from the mask.
+- **Formats:**
+  - **raw:** an instruction and 4 demonstrations, then "Review: …\nSentiment:";
+  - **chat:** the chat template with `reasoning_effort="none"` (rendered as "Thinking effort
+    level: 0"), then `<|message_model|><|content_text|>` pre-filled with "Sentiment:". The
+    special tokens are single ids 200001 and 200004.
+- **Prompt lengths on original-test-1820:** raw median 134, max 180 tokens; chat median 63, max 109.
+- **The format is not chosen yet.** Part 3 picks it on prompt-selection-500.
+- **Data:** the TinyBERT sets, rebuilt with the existing loaders and checked against the hashes
+  in `results/tinybert-sst2-clean-twotest-seed42/test_sets.json`:
+  - selection 5,000;
+  - sst2-validation-872;
+  - sst2-original-test-1820.
+
+  From TinyBERT's training rows (fixed seed 1515), disjoint from each other:
+  - prompt-selection-500 (279 positive);
+  - 4 demonstrations (rows 24783, 23095, 19600, 27751);
+  - LoRA training pool, 61,845 rows.
+
+**Step 5: LoRA (`fault_lora/models/inkling2_lora.py`, peft 0.22.0).**
+
+- **Option A:** r = 4, α = 4, B = 0, on q, k, v, o of all 24 layers. That is **1,671,168**
+  parameters (69,632 per layer). A looped layer is one module, so its adapter is shared by the 3
+  visits.
+- **Option B:** A plus `target_parameters` on the fused expert tensors of layers 0–19, for
+  **84,246,528** parameters (experts 82,575,360). It works as follows:
+  - peft's `ParamWrapper` gives **each expert its own rank-4 pair**:
+    - `gate_up`: `lora_A` (512, 2304) and `lora_B` (2304, 512), where 512 = r × 128;
+    - `down`: (512, 1152) and (2304, 512).
+  - In the experts' forward, the tensor is reparametrized as W + (α/r)·B_e A_e in one
+    `baddbmm`. This **materializes a full new bf16 expert tensor per forward**.
+  - The factors are cast to the parameter dtype, while the adapters themselves are float32.
+- **Training:** cross-entropy over the 2 label logits, frozen base, AdamW (lr 1e-3, wd 1e-4),
+  cosine per step, clip 1.0, gradient checkpointing.
+  - Selection is on the 5,000 held-out train rows by (accuracy, −CE), strict improvement only,
+    with the untrained adapter as candidate 0.
+  - The model has no dropout (this is checked), so train mode only switches on checkpointing.
+
+**Tiny-model tests (`tests/test_inkling2_sst2_lora.py`, 7/7 pass in `.venv-inkling`; the
+model is the Step 15a tiny model, with synthetic NVFP4 codes and an adjacent p = 0.05 pattern
+written into its experts):**
+
+- **Scoring:** shapes are correct and the log-probabilities are ≤ 0. Each sentence scores the
+  same alone as in a left-padded batch of 4 (tolerance 1e-5).
+- **One training step,** for A and for B:
+  - only adapter weights change and `lora_B` moves;
+  - every base parameter and every packed code is bit-identical afterwards.
+- **Looped adapter:** the q-projection adapter of looped layer 2 is called 3 times per forward.
+  Its `lora_B` gradient equals the sum of the 3 per-visit contributions, and each contribution is
+  non-zero.
+- **Checkpointing:** with gradient checkpointing, Option B gives the same adapter gradients as
+  without it.
+- **Counts:** the parameter counts match the arithmetic, the expert `lora_A` has shape
+  (r × experts, in), and no adapter sits outside the requested expert layers.
+
+**Step 6: memory for one 80 GB GPU (`scripts/estimate_inkling2_gpu_memory.py`; arithmetic, not
+measured).**
+
+*Where the codes live.* The codes and scales stay on CPU. A faulty base is built once per
+pattern, layer by layer, by `inkling2_faults.write_expert_weights`:
+
+1. regenerate the pattern and check its checksum;
+2. apply it to a copy of the packed codes;
+3. decode in 8-expert chunks, exactly as transformers does;
+4. copy into the bf16 GPU parameter.
+
+| case | estimate |
+|---|---:|
+| bf16 text-path weights (26,068,156,416 params) | 52.14 GB |
+| (a) evaluation, batch 16 × seq 180 | 52.43 GB |
+| (b) Option A training, batch 8 × seq 96 / 180, with checkpointing | 52.52 / 52.83 GB |
+| (c) Option B training, batch 8 × seq 96, with checkpointing | 57.92 GB |
+| (c) Option B without checkpointing: W′ kept for backward | 89.7 GB (44 visits × 2.04 GB): does not fit |
+
+Activation and logit terms are small because evaluation uses `logits_to_keep=1` and
+`use_cache=False`. Not included: the CUDA context and fragmentation (budget 2–4 GB), and any
+extra state the attention-residual queries keep across layers.
+
+**Findings that go against the decisions or need a choice:**
+- **D3 with the CTT model is asymmetric.** Level 0 (−6) is protected (about 10⁻¹²) and level 1
+  (−4) faults at half rate. Level 15 (+6) is not protected. Layer 0 holds 5.589% of cells at −6
+  and 5.583% at +6, so the device mode protects only the negative extreme.
+- **Inward-only boundaries, device mode:** in device mode, "boundary levels move inward" holds
+  because the boundary levels' outward probability is zero.
+- **±0 flips:** they are 3.4% (adjacent) and 3.9% (device) of the faults and change no value. A
+  fault count that includes them overstates the damage.
+- **Extra dependencies:** to reuse `faults.py` unchanged, `.venv-inkling` needed torchvision
+  0.29.1 and scikit-learn 1.9.1. `faults.py` imports `clustering.py`, which imports sklearn, and
+  `fault_checks.py` imports torchvision. Both are now pinned in `requirements-inkling.txt`.
+- **Transformers comparison:** it calls the dequantize op that `from_pretrained` runs for this
+  checkpoint directly. The full `from_pretrained` path was not run, because that needs the full
+  download.
+- **Option B needs gradient checkpointing** (see Step 6).
+
+```bash
+.venv-inkling/bin/python scripts/fetch_inkling2_expert_slices.py --layers 0
+.venv-inkling/bin/python scripts/verify_inkling2_codec.py results/inkling2/checkpoint_slices/layers00_experts.safetensors
+.venv-inkling/bin/python scripts/make_inkling2_fault_pattern.py --codes results/inkling2/checkpoint_slices/layers00_experts.safetensors \
+    --region nonlooped --only-available --mode adjacent --fault-probability 0.01 --seed 1500 --audit
+.venv-inkling/bin/python scripts/make_inkling2_fault_pattern.py --codes results/inkling2/checkpoint_slices/layers00_experts.safetensors \
+    --region nonlooped --only-available --mode device --read-noise-ua 1.29 --seed 1500 --audit
+.venv-inkling/bin/python scripts/estimate_inkling2_gpu_memory.py
+.venv-inkling/bin/python -m unittest tests.test_nvfp4_codes tests.test_inkling2_faults tests.test_inkling2_sst2_lora tests.test_inkling2_tiny
+```
+
 ## Next steps
 
 9. **Remaining ResNet-18 comparisons:** Step 9b covered matched clean and

@@ -6,6 +6,8 @@
 # peft 0.22.0 has no Inkling-specific code; a CPU smoke test on the tiny model (Step 15a README)
 # applied LoRA to the attention linears and, via target_parameters, to the fused 3-D expert tensors.
 torch==2.14.1
+torchvision==0.29.1
+scikit-learn==1.9.1
 transformers==5.26.0
 accelerate==1.16.0
 safetensors==0.8.0
