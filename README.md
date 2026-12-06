@@ -5154,6 +5154,164 @@ extra state the attention-residual queries keep across layers.
 .venv-inkling/bin/python -m unittest tests.test_nvfp4_codes tests.test_inkling2_faults tests.test_inkling2_sst2_lora tests.test_inkling2_tiny
 ```
 
+## Step 15c: HPC runs (Inkling 2 Mini, NYU HPC / Slurm)
+
+**Purpose:** job scripts for the first real Inkling 2 Mini runs. They were **not run** here: no
+GPU, no full download. What was checked locally:
+
+- every stage ran on CPU on the tiny model, with synthetic codes and a fake tokenizer
+  (`tests/test_inkling2_hpc_smoke.py`);
+- the task grid, the collector and the shell scripts have their own tests
+  (`tests/test_inkling2_hpc.py`, including `bash -n` and shellcheck 0.11.0);
+- results: 40/40 pass in `.venv-inkling`; in the main `.venv` the suite passes with 219 tests,
+  16 skipped, and its package versions still equal the lockfile.
+
+**Files.**
+
+| file | role |
+|---|---|
+| `hpc/cluster.env.example` | template; copy to `hpc/cluster.env` (git-ignored) and fill in account, partition, GPU gres, `REPO_DIR`, `HF_HOME`, `RESULTS_DIR`, modules |
+| `hpc/common.sh` | sourced by every script: checks `cluster.env`, loads modules, activates `.venv-inkling`, sets `PYTHONPATH`, thread counts, offline mode for jobs |
+| `hpc/submit.sh` | `sbatch` with account, partition, gres and log path from `cluster.env` (extra flags pass through) |
+| `hpc/00_setup.sh` | login node: venv from `requirements-inkling.txt`; checkpoint download (without `mtp.safetensors`); SHA-256 checks; pinned SST-2 files |
+| `hpc/01_load_check.sbatch` | 1 h: transformers' load vs our code path |
+| `hpc/02_clean.sbatch` | 2 h: prompt choice, clean accuracy, 80% gate, LoRA timing benchmark |
+| `hpc/03_faults.sbatch` | 4 h per task, Slurm array 0–54 |
+| `hpc/04_collect.py` | merge array outputs; mean ± SD over the 5 patterns |
+| `hpc/sst2_reference/` | byte-identical copies of the three TinyBERT run records the SST-2 loader needs (`manifest.json`, `test_sets.json`, `splits.json`) |
+| `scripts/hpc_inkling2.py` | the stages: `setup`, `load-check`, `clean`, `benchmark`, `fault-task` |
+| `src/fault_lora/evaluation/inkling2_hpc.py`, `inkling2_hpc_tasks.py` | run records, model loading, evaluation, faulty weights, task grid, collection |
+
+Every job asks for 1 GPU (`GPU_GRES`, ≥ 80 GB; checked at start), 8 CPUs and 128 GB RAM.
+
+Every output carries a `run_record`:
+- git commit, branch and dirty files;
+- all package versions, Python, torch, CUDA, cuDNN;
+- GPU name, memory and capability, and `nvidia-smi` name, driver and memory;
+- Slurm ids, host, seeds;
+- input hashes: checkpoint SHA-256, `setup.json`, SST-2 set hashes and `prompt_choice.json`;
+- for fault tasks, the pattern checksums: one digest over every record's regeneration checksum,
+  and the SHA-256 of `pattern.json`.
+
+**What each stage does.**
+- **00 setup.**
+  - Downloads `thinkingmachines/Inkling-2-Mini` at revision `fcd43a42…` into `HF_HOME`,
+    skipping `mtp.safetensors` (635,801,416 bytes). The weight file is 19,526,019,168 bytes
+    including its header; Step 15a's 19,525,870,752 excludes the 148,416-byte header.
+  - Checks every file's size, and the SHA-256 of LFS files against the Hub (weights:
+    `65e60f51…39d1`).
+  - Downloads the six SST-2 files at the revisions the TinyBERT manifest pins. Their sizes and
+    LFS SHA-256 were re-read from the Hub on 2026-12-06 and match the manifest.
+  - Rebuilds and hash-checks the sets and prints the bytes downloaded.
+- **01 load check.** Loads `Inkling2LoopForConditionalGeneration` with `from_pretrained` (bf16),
+  the class transformers' Inkling checkpoint conversion targets. Only text is fed; the vision
+  tower is loaded but unused, and LoRA never targets it. Then:
+  1. computes full-vocabulary next-token logits on 20 fixed prompts: the first 10
+     sst2-validation sentences in each of the two formats, one prompt at a time;
+  2. compares all 40 expert tensors of layers 0–19 bit for bit with our decode;
+  3. zeroes those tensors, rebuilds them with `write_expert_weights` from the packed codes on
+     CPU, and recomputes the logits.
+
+  It reports max |Δlogit|, argmax agreement and peak GPU memory. It **exits non-zero** if any
+  tensor differs, if max |Δlogit| exceeds one bf16 step (2⁻⁷ × max |logit|), or if any argmax
+  differs.
+- **02 clean.**
+  1. Scores raw and chat formats on prompt-selection-500 only and picks the higher accuracy (tie:
+     shorter mean prompt). The choice goes to `clean/prompt_choice.json`, which later stages read.
+  2. Evaluates sst2-validation-872 and sst2-original-test-1820 and saves per-example margins.
+  3. **Gate:** if validation accuracy is < 80%, it prints a warning, skips the benchmark, and
+     `03` refuses to run. `INKLING2_IGNORE_GATE=1` overrides this after you have looked.
+  4. Benchmark: 30 Option A and 10 Option B LoRA steps (batch 8, checkpointing on, chosen
+     format). It reports measured seconds per step (mean and median of steps 2–N) and peak
+     memory.
+- **03 faults** (array task i = `inkling2_hpc_tasks.task(i)`). Generates the pattern
+  (regenerate + checksum), runs the 9-check audit, loads the model, and writes the faulty bf16
+  weights for the region's layers; other layers stay clean. It then evaluates both test sets with
+  the chosen format and records:
+  - faulted cells and ±0 flips per region;
+  - mean |change| of the decoded weight per fault and per value change, per region, in float32
+    units before the bf16 cast.
+
+  A task whose `result.json` exists is skipped, so resubmitting the whole array is safe.
+- **04 collect.** Writes `summary/tasks.csv` (one row per task), `summary.csv`, `summary.json`
+  and `summary.md`: mean ± SD (n − 1) over the 5 patterns per setting, for both test sets, with
+  the clean accuracy on top. It **refuses (exit 2)** while any setting lacks a pattern;
+  `--partial` reports such settings as "incomplete" without numbers.
+
+**Array: 55 tasks.**
+- Adjacent p ∈ {0.0009, 0.01, 0.05, 0.10, 0.20}, region all: 25 tasks.
+- CTT read noise ∈ {0, 0.92, 1.29, 1.76} µA, region all: 20 tasks.
+- Adjacent p = 0.05 on regions looped and nonlooped: 10 tasks.
+
+Each setting uses pattern seeds 0–4. A record's faults depend only on (seed, record name), so the
+looped and nonlooped patterns of seed s are exactly the two parts of the region-all p = 0.05
+pattern of seed s.
+
+**GPU-hour estimate.**
+
+| part | per task (region all) | basis |
+|---|---:|---|
+| pattern generation | ≈ 3.5 min | 10.5–12.5 s per layer, measured on this Mac on layer 0 |
+| 9-check audit | ≈ 40 min | 115–123 s per layer, same measurement |
+| faulty-weight rebuild | ≈ 3.5 min | assumed equal to generation time |
+| CPU work subtotal | ≈ 46 min | looped ≈ 27 min, nonlooped ≈ 18 min |
+
+- **CPU work in total:** 45 × 46 + 5 × 27 + 5 × 18 min ≈ **38 GPU-h**. This assumes the cluster
+  CPUs match this Mac.
+- **Not measured yet:** model load and evaluation of the 2,692 test prompts. `02` records both
+  (`load_seconds` and per-set `seconds`). **If they take 15 min per task** (an assumption), the
+  total is ≈ 52 GPU-h, plus ≤ 3 h for 01 and 02.
+- **Hard ceiling** from the time limits: 55 × 4 h = 220 GPU-h.
+- About 74% of that ≈ 52 GPU-h (2,295 of 3,120 min) is CPU-only work (pattern, audit, rebuild)
+  that holds a GPU. If GPU hours are scarce, run those in a CPU-only array first.
+
+**Command sequence on the cluster.** The branch was not pushed from here, so push `inkling2-mini`
+first.
+
+```bash
+ssh <netid>@<login-host>
+cd /scratch/$USER
+git clone git@github.com:RoroDev2023/Fault-Tolerant-LoRA.git lora-fault-tolerance   # first time
+cd lora-fault-tolerance && git fetch && git checkout inkling2-mini && git pull           # every time
+cp hpc/cluster.env.example hpc/cluster.env && nano hpc/cluster.env                     # fill in, once
+source hpc/cluster.env                                                                  # for $RESULTS_DIR below
+
+mkdir -p "$RESULTS_DIR/logs" && bash hpc/00_setup.sh 2>&1 | tee "$RESULTS_DIR/logs/00_setup.log"      # ~20 GB download, login/transfer node
+hpc/submit.sh hpc/01_load_check.sbatch
+squeue -u $USER                                                     # wait until it is gone
+sacct -j <jobid> --format=JobID,JobName,State,Elapsed,MaxRSS         # COMPLETED?
+tail -n 5 "$RESULTS_DIR"/logs/ink2-01-load-<jobid>.out              # must end with LOAD CHECK PASSED
+
+hpc/submit.sh hpc/02_clean.sbatch
+squeue -u $USER
+grep -E "Chosen format|accuracy|WARNING|s/step" "$RESULTS_DIR"/logs/ink2-02-clean-<jobid>.out
+cat "$RESULTS_DIR/inkling2/clean/gate.json"                         # passed: true, or stop here and look
+
+hpc/submit.sh hpc/03_faults.sbatch                                  # 55 tasks; add --array=0-54%8 to cap concurrency
+squeue -u $USER                                                     # one line per running/pending task
+ls "$RESULTS_DIR"/inkling2/faults/*/result.json | wc -l            # 55 when done
+hpc/submit.sh hpc/03_faults.sbatch --array=<missing indices>        # only if some failed; finished ones are skipped
+source .venv-inkling/bin/activate && python hpc/04_collect.py
+
+# on your own machine:
+scp -r <netid>@<transfer-host>:/scratch/<netid>/lora-fault-tolerance-results/inkling2/summary results/inkling2/hpc-summary
+```
+
+**Logs:** `$RESULTS_DIR/logs/<job-name>-<jobid>.out`, and `<job-name>-<arrayjobid>_<task>.out`
+for the array. Outputs are under `$RESULTS_DIR/inkling2/{setup,load_check,clean,faults,summary}`.
+
+**Open, needs cluster information:**
+- **Slurm settings:** account, partition and GPU gres or constraint names, and whether a QoS is
+  needed (`SBATCH_EXTRA`).
+- **Python 3.11:** whether a 3.11 module exists, or whether a conda or Singularity overlay should
+  be used instead of a venv on scratch (inode quota).
+- **CUDA build:** whether the default PyPI CUDA build of torch 2.14.1 suits the node driver; if
+  not, set `TORCH_INDEX_URL`.
+- **Download location:** whether the 20 GB download is allowed on a login node or must go
+  through a transfer node or interactive job.
+- **Scratch purge policy:** copy `summary/` and the run records out before files expire.
+- **Array concurrency:** the cap (`%N`) the allocation allows.
+
 ## Next steps
 
 9. **Remaining ResNet-18 comparisons:** Step 9b covered matched clean and

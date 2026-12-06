@@ -1,0 +1,99 @@
+{
+  "run_id": "tinybert-sst2-clean-twotest-seed42",
+  "source_artifacts": {
+    "clean_checkpoint": {
+      "path": "checkpoints/tinybert-sst2-clean-seed42/clean.pt",
+      "sha256": "eace4b3b8cb22e94151b3091b9a6b216afc1443d371cb449f68ba5d512d347f6"
+    },
+    "model/config.json": {
+      "path": "checkpoints/hf-cache/hub/models--Vishnou--TinyBERT_SST2/snapshots/5aa94d561e626f70a4380e2a51c786e64f3acad7/config.json",
+      "sha256": "df8529f471a3229fb160cef172798d878d4d3477de8ce162ab05c14252ff1563"
+    },
+    "model/model.safetensors": {
+      "path": "checkpoints/hf-cache/hub/models--Vishnou--TinyBERT_SST2/snapshots/5aa94d561e626f70a4380e2a51c786e64f3acad7/model.safetensors",
+      "sha256": "2b15f95bae36f14f3124420e8341531a6f4dc312b3d1fe5bf3e849480e39dcc4"
+    },
+    "model/tokenizer.json": {
+      "path": "checkpoints/hf-cache/hub/models--Vishnou--TinyBERT_SST2/snapshots/5aa94d561e626f70a4380e2a51c786e64f3acad7/tokenizer.json",
+      "sha256": "d53b0e38207222feeba753e2fc3ddd3f322966390fe7f704959e28271e5b0fac"
+    },
+    "model/tokenizer_config.json": {
+      "path": "checkpoints/hf-cache/hub/models--Vishnou--TinyBERT_SST2/snapshots/5aa94d561e626f70a4380e2a51c786e64f3acad7/tokenizer_config.json",
+      "sha256": "6b1123f0bac6299f50bbccc36c70b576d6f0c837b267e52553f95925b039d76f"
+    },
+    "model/special_tokens_map.json": {
+      "path": "checkpoints/hf-cache/hub/models--Vishnou--TinyBERT_SST2/snapshots/5aa94d561e626f70a4380e2a51c786e64f3acad7/special_tokens_map.json",
+      "sha256": "b6d346be366a7d1d48332dbc9fdf3bf8960b5d879522b7799ddba59e76237ee3"
+    },
+    "model/vocab.txt": {
+      "path": "checkpoints/hf-cache/hub/models--Vishnou--TinyBERT_SST2/snapshots/5aa94d561e626f70a4380e2a51c786e64f3acad7/vocab.txt",
+      "sha256": "07eced375cec144d27c900241f3e339478dec958f92fddbc551f295c992038a3"
+    },
+    "dataset/data/train-00000-of-00001.parquet": {
+      "path": "data/hf-cache/hub/datasets--stanfordnlp--sst2/snapshots/8d51e7e4887a4caaa95b3fbebbf53c0490b58bbb/data/train-00000-of-00001.parquet",
+      "sha256": "c7921283b75a42e685f50edecb96798607ea0fcbfd0739ee8975f22c12d55f09"
+    },
+    "dataset/data/validation-00000-of-00001.parquet": {
+      "path": "data/hf-cache/hub/datasets--stanfordnlp--sst2/snapshots/8d51e7e4887a4caaa95b3fbebbf53c0490b58bbb/data/validation-00000-of-00001.parquet",
+      "sha256": "fb00fe008f6828f86ba2beda8415a4cf5da0c884f21c5f238c87131b5aa19529"
+    },
+    "dataset/data/test-00000-of-00001.parquet": {
+      "path": "data/hf-cache/hub/datasets--stanfordnlp--sst2/snapshots/8d51e7e4887a4caaa95b3fbebbf53c0490b58bbb/data/test-00000-of-00001.parquet",
+      "sha256": "20d27a86c0c59acb746a41a481ebb1fc71edb72d94b5ccee7f23b9041b17adcf"
+    },
+    "second_test/train.jsonl": {
+      "path": "data/hf-cache/hub/datasets--SetFit--sst2/snapshots/00ea8ccb7a54b4e3780a3e51aa3f80361ff849c0/train.jsonl",
+      "sha256": "7a4b1cfdd65be1dc48339404db86528bb2427e1d8772860ef838b76b8c38c4a8"
+    },
+    "second_test/dev.jsonl": {
+      "path": "data/hf-cache/hub/datasets--SetFit--sst2/snapshots/00ea8ccb7a54b4e3780a3e51aa3f80361ff849c0/dev.jsonl",
+      "sha256": "573c3ed18d96aa0a79a6e5980a544b80543317a319f18bd4f1660c16b2f6b939"
+    },
+    "second_test/test.jsonl": {
+      "path": "data/hf-cache/hub/datasets--SetFit--sst2/snapshots/00ea8ccb7a54b4e3780a3e51aa3f80361ff849c0/test.jsonl",
+      "sha256": "08c1dbec23b2a6f5752158463da7e31b4376cb51997ef63a95abd75f0a29f67e"
+    },
+    "step10a_config": {
+      "path": "results/tinybert-sst2-clean-seed42/config.json",
+      "sha256": "5d0424b1567e15b76b8f49431e1ceaa4715d0352bd30e7028036a0a1dfea7f1c"
+    },
+    "step10a_manifest": {
+      "path": "results/tinybert-sst2-clean-seed42/manifest.json",
+      "sha256": "85ae255131120e85f8eddb25cd13af771ca014b03c7190ebbb6287947e1b4607"
+    },
+    "step10a_metrics": {
+      "path": "results/tinybert-sst2-clean-seed42/metrics.json",
+      "sha256": "acefdf0a23a014c03b67c530fea001534beb333878bbd6fa3b0540400c4753eb"
+    },
+    "step10a_splits": {
+      "path": "results/tinybert-sst2-clean-seed42/splits.json",
+      "sha256": "62b60c27b277e96abb8f6c73d73a65cf7aa3842bb1602d7754ed3439e442b5d5"
+    },
+    "step10a_status": {
+      "path": "results/tinybert-sst2-clean-seed42/status.json",
+      "sha256": "038acb64094f90c7d7bd5d3a12e93df66da3816eccb20e6508420191cccebf40"
+    },
+    "step10a_verification": {
+      "path": "results/tinybert-sst2-clean-seed42/verification.json",
+      "sha256": "ad0976668a0d2fb3740f87d1fc741b88d5c820994eb34fe1391d56e505091af1"
+    },
+    "step10a_source_sha256": {
+      "path": "results/tinybert-sst2-clean-seed42/source_sha256.json",
+      "sha256": "6994448e6b481c7902bcfc63becb83e3bbdd630055fbfd711fb1c80c0f479feb"
+    },
+    "step10a_label_mapping": {
+      "path": "results/tinybert-sst2-clean-seed42/label_mapping.json",
+      "sha256": "ba0507ff0a10dbf29a4e3e8950fe741102bbcebabd0db4d741b624c2bc028269"
+    }
+  },
+  "test_set_names": [
+    "sst2-validation-872",
+    "sst2-original-test-1820"
+  ],
+  "split_sha256": "f265c2d6ba992b5f0406f8a0671479dff067b1812c0f84ca4681a776310488fc",
+  "evaluation": {
+    "batch_size": 256,
+    "max_length": 128,
+    "training": "none"
+  }
+}

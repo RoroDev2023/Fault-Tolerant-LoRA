@@ -46,16 +46,21 @@ def _sha256(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
-def load_sst2_sets(root, cache_dir="results/inkling2/hf-datasets-cache"):
+def load_sst2_sets(root, cache_dir="results/inkling2/hf-datasets-cache", reference_root=None):
     """The TinyBERT selection and test sets (hash-checked), plus Inkling-only splits of the TinyBERT training rows.
 
     Training rows (62,349) are split, with a fixed seed, into prompt-selection-500 (Part 3 picks the prompt
     format there), 2 demonstrations per label for the raw few-shot prompt, and the LoRA training pool (the rest).
+
+    ``root`` holds the downloaded dataset files (the manifest's paths are relative to it). ``reference_root`` holds
+    the TinyBERT run records (manifest, test_sets, splits); default ``root``. On HPC it is the committed,
+    byte-identical copies in hpc/sst2_reference.
     """
     root = Path(root)
-    manifest = json.loads((root / REFERENCE_RUN / "manifest.json").read_text())["source_artifacts"]
-    recorded = json.loads((root / REFERENCE_RUN / "test_sets.json").read_text())
-    split = json.loads((root / STEP10A_RUN / "splits.json").read_text())
+    reference = root if reference_root is None else Path(reference_root)
+    manifest = json.loads((reference / REFERENCE_RUN / "manifest.json").read_text())["source_artifacts"]
+    recorded = json.loads((reference / REFERENCE_RUN / "test_sets.json").read_text())
+    split = json.loads((reference / STEP10A_RUN / "splits.json").read_text())
     for key, item in manifest.items():
         if key.startswith(("dataset/", "second_test/")) and _sha256(root / item["path"]) != item["sha256"]:
             raise ValueError(f"Downloaded file changed: {key}")

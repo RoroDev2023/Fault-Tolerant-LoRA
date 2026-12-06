@@ -238,8 +238,11 @@ def parse_record_name(name):
     return layer, which, int(expert)
 
 
-def faulty_packed(source, pattern, layer, which):
-    """The fused packed uint8 tensor with this pattern's transitions applied (a new tensor; the source is unchanged)."""
+def faulty_packed(source, pattern, layer, which, on_entry=None):
+    """The fused packed uint8 tensor with this pattern's transitions applied (a new tensor; the source is unchanged).
+
+    ``on_entry(layer, which, expert, entry)`` sees every regenerated, checksum-verified record (e.g. for statistics).
+    """
     packed = source.packed(layer, which)
     out = packed.clone()
     level_to_code = torch.tensor(nv.LEVEL_TO_CODE, dtype=torch.uint8)
@@ -248,6 +251,8 @@ def faulty_packed(source, pattern, layer, which):
         if name not in pattern["records"]:
             continue
         entry = materialize(source, pattern, name)
+        if on_entry is not None:
+            on_entry(layer, which, expert, entry)
         if entry["positions"].numel():
             codes = nv.unpack(packed[expert]).reshape(-1)
             codes[entry["positions"]] = level_to_code[entry["after_levels"].long()]
@@ -255,10 +260,10 @@ def faulty_packed(source, pattern, layer, which):
     return out
 
 
-def faulty_decoded(source, pattern, layer, which, dtype=torch.bfloat16):
+def faulty_decoded(source, pattern, layer, which, dtype=torch.bfloat16, on_entry=None):
     """Decoded weight in transformers' layout (gate_up_proj de-interleaved), faults applied; all scales reliable."""
     scale, amax, denominator = source.scales(layer, which)
-    weight = nv.decode_packed(faulty_packed(source, pattern, layer, which), scale, amax, denominator, dtype)
+    weight = nv.decode_packed(faulty_packed(source, pattern, layer, which, on_entry), scale, amax, denominator, dtype)
     return nv.deinterleave_gate_up(weight) if which == "w13" else weight
 
 
@@ -277,7 +282,7 @@ def expert_parameters(model, layer):
 
 
 @torch.no_grad()
-def write_expert_weights(model, source, layers, pattern=None):
+def write_expert_weights(model, source, layers, pattern=None, on_entry=None):
     """Decode (clean, or with ``pattern`` applied) and copy into the model's expert parameters, layer by layer.
 
     Only the packed codes of one fused tensor and its decoded copy are held at a time; the source is not modified.
@@ -290,7 +295,7 @@ def write_expert_weights(model, source, layers, pattern=None):
                 value = nv.decode_packed(source.packed(layer, which), scale, amax, denominator, params[which].dtype)
                 value = nv.deinterleave_gate_up(value) if which == "w13" else value
             else:
-                value = faulty_decoded(source, pattern, layer, which, params[which].dtype)
+                value = faulty_decoded(source, pattern, layer, which, params[which].dtype, on_entry)
             if value.shape != params[which].shape:
                 raise ValueError(f"Layer {layer} {which}: decoded {tuple(value.shape)} vs parameter {tuple(params[which].shape)}")
             params[which].copy_(value.to(params[which].device))

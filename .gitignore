@@ -31,3 +31,6 @@ Thumbs.db
 
 # Separate Inkling 2 Mini environment (requirements-inkling.txt)
 /.venv-inkling/
+
+# HPC cluster settings (hpc/cluster.env.example is the template)
+/hpc/cluster.env
