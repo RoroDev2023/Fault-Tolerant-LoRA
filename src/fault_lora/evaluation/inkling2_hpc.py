@@ -2,6 +2,8 @@
 
 Results layout under $RESULTS_DIR/inkling2/:
   setup/setup.json            checkpoint and dataset files, sizes and SHA-256 (hpc/00_setup.sh)
+  setup/kernels.json          pinned hub kernels: revisions, file digests, refs (hpc/00b_prefetch_kernels.sbatch)
+  diag/decode_diag.json       01b: our NVFP4 decode variants vs the tensors from_pretrained produced
   load_check/                 01: logits of transformers' load vs our code path
   clean/                      02: prompt_choice.json, clean_eval.json, margins_*.json, gate.json, benchmark_*.json
   patterns/<task name>/       03a (CPU): pattern.json, audit.json, record.json (per-layer SHA-256 checksums)
@@ -77,8 +79,24 @@ def _run(cmd):
         return f"unavailable: {error.__class__.__name__}"
 
 
+def kernels_record(stage):
+    """Pinned hub kernels (repo, revision, file digest, refs). Fails for every stage except setup / prefetch when a
+    kernel is missing or not at its pinned revision (fault_lora.evaluation.inkling2_kernels)."""
+    from fault_lora.evaluation import inkling2_kernels as K
+
+    if stage in K.NO_CHECK_STAGES:
+        return K.short_record(K.kernel_provenance())
+    return K.short_record(K.require_kernels())
+
+
+def require_kernels():
+    from fault_lora.evaluation import inkling2_kernels as K
+
+    return K.require_kernels()
+
+
 def run_record(stage, *, seeds=None, inputs=None, extra=None):
-    """Provenance of one run: code, packages, hardware, seeds, input hashes."""
+    """Provenance of one run: code, packages, hub kernels, hardware, seeds, input hashes."""
     record = {"stage": stage, "utc": datetime.now(timezone.utc).isoformat(timespec="seconds"), "host": socket.gethostname(),
               "python": platform.python_version(), "platform": platform.platform(),
               "git": {"commit": _run(["git", "-C", str(REPO_ROOT), "rev-parse", "HEAD"]),
@@ -87,7 +105,7 @@ def run_record(stage, *, seeds=None, inputs=None, extra=None):
               "packages": {d.metadata["Name"]: d.version for d in sorted(importlib.metadata.distributions(), key=lambda d: d.metadata["Name"].lower())},
               "torch": {"version": torch.__version__, "cuda": torch.version.cuda, "cudnn": torch.backends.cudnn.version() if torch.backends.cudnn.is_available() else None},
               "slurm": {k: v for k, v in os.environ.items() if k in ("SLURM_JOB_ID", "SLURM_ARRAY_JOB_ID", "SLURM_ARRAY_TASK_ID", "SLURM_JOB_PARTITION", "SLURM_JOB_ACCOUNT", "SLURM_JOB_NODELIST", "SLURM_CPUS_PER_TASK")},
-              "seeds": seeds or {}, "inputs": inputs or {}}
+              "seeds": seeds or {}, "inputs": inputs or {}, "kernels": kernels_record(stage)}
     if torch.cuda.is_available():
         props = torch.cuda.get_device_properties(0)
         record["gpu"] = {"name": props.name, "total_memory_bytes": props.total_memory, "capability": f"{props.major}.{props.minor}",

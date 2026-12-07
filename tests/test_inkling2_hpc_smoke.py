@@ -90,7 +90,11 @@ class StageSmokeTests(unittest.TestCase):
 
         stack = ExitStack()
         self.addCleanup(stack.close)
-        stack.enter_context(mock.patch.dict(os.environ, {"RESULTS_DIR": str(self.tmp), "INKLING2_IGNORE_GATE": "1"}))
+        from test_inkling2_kernels import make_fake_kernel_cache
+
+        kernels_cache = make_fake_kernel_cache(self.tmp / "kernels-cache")      # every job now checks the pinned kernels
+        stack.enter_context(mock.patch.dict(os.environ, {"RESULTS_DIR": str(self.tmp), "INKLING2_IGNORE_GATE": "1",
+                                                         "KERNELS_CACHE": str(kernels_cache)}))
         for name, value in {"require_gpu": lambda *a, **k: torch.device("cpu"), "load_model": load_model,
                             "load_tokenizer": lambda snapshot: self.tokenizer, "load_sets": lambda *a: self.sets,
                             "code_source": lambda snapshot, stack: self.source}.items():
@@ -119,6 +123,7 @@ class StageSmokeTests(unittest.TestCase):
         self.assertEqual(check["logits"]["max_abs_diff"], 0.0)
         self.assertEqual(len(check["expert_tensors"]), 12)
         self.assertIn("packages", check["run_record"])
+        self.assertTrue(check["run_record"]["kernels"]["ok"])
 
         self.cli.main(["clean"])
         choice = json.loads((self.base / "clean" / "prompt_choice.json").read_text())

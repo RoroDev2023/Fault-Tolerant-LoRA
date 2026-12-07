@@ -1,6 +1,8 @@
 """Step 15c: Inkling 2 Mini HPC stages. Called by hpc/*.sh / *.sbatch (which set RESULTS_DIR, HF_HOME, PYTHONPATH).
 
   setup        download the checkpoint (no mtp.safetensors) and the pinned SST-2 files; hash; build the sets
+  prefetch-kernels  download the pinned hub kernels (GPU node with internet), point their version refs at them,
+               check an offline import loads exactly those revisions -> setup/kernels.json
   load-check   transformers' load vs our code path (packed codes on CPU -> write_expert_weights) on 20 prompts
   clean        prompt-format choice on prompt-selection-500, clean test accuracy, margins, 80% gate
   benchmark    N LoRA training steps (option A or B), seconds per step and peak memory
@@ -73,7 +75,22 @@ def cmd_setup(args):
     print("Sets:", json.dumps(counts))
 
 
+def cmd_prefetch_kernels(args):
+    from fault_lora.evaluation import inkling2_kernels as K
+
+    record, log = K.prefetch()
+    H.write_json(H.results_base() / "setup" / "kernels.json", {"record": record, "prefetch": log,
+                                                                 "run_record": H.run_record("prefetch_kernels")})
+    for repo, entry in record["kernels"].items():
+        print(f"  {repo} @ {entry['revision']} ({K.BUILD_VARIANT}): {entry['files']} files, sha256 {entry['files_sha256'][:16]}..., "
+              f"refs {entry['refs']}")
+    for repo, loaded in log["offline_imports"].items():
+        print(f"  offline import {repo} v{loaded['version']}: {len(loaded['loaded_variant_paths'])} variant(s), all pinned")
+    print("KERNELS OK")
+
+
 def _common(rehash=False):
+    H.require_kernels()            # fail before any work if a hub kernel is missing or at another revision
     setup = H.load_setup()
     inputs = H.checkpoint_inputs(setup, rehash=rehash)
     inputs["setup_json_sha256"] = H.sha256_file(H.results_base() / "setup" / "setup.json")
@@ -401,6 +418,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("setup")
+    sub.add_parser("prefetch-kernels")
     sub.add_parser("load-check")
     sub.add_parser("clean")
     bench = sub.add_parser("benchmark")
@@ -411,7 +429,7 @@ def main(argv=None):
     for name in ("pattern-task", "eval-task", "fault-task"):
         sub.add_parser(name).add_argument("--index", type=int, help="array index (default: $SLURM_ARRAY_TASK_ID)")
     args = parser.parse_args(argv)
-    {"setup": cmd_setup, "load-check": cmd_load_check, "clean": cmd_clean, "benchmark": cmd_benchmark,
+    {"setup": cmd_setup, "prefetch-kernels": cmd_prefetch_kernels, "load-check": cmd_load_check, "clean": cmd_clean, "benchmark": cmd_benchmark,
      "pattern-task": cmd_pattern_task, "eval-task": cmd_eval_task, "fault-task": cmd_fault_task}[args.command](args)
 
 

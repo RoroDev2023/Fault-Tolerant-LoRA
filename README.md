@@ -5346,6 +5346,7 @@ cp hpc/cluster.env.example hpc/cluster.env && nano hpc/cluster.env              
 source hpc/cluster.env                                                                  # for $RESULTS_DIR below
 
 mkdir -p "$RESULTS_DIR/logs" && bash hpc/00_setup.sh 2>&1 | tee "$RESULTS_DIR/logs/00_setup.log"      # ~20 GB download, login/transfer node
+hpc/submit.sh hpc/00b_prefetch_kernels.sbatch                       # Step 15c-fix: GPU node with internet; every later job needs it
 hpc/submit.sh hpc/01_load_check.sbatch
 squeue -u $USER                                                     # wait until it is gone
 sacct -j <jobid> --format=JobID,JobName,State,Elapsed,MaxRSS         # COMPLETED?
@@ -5393,6 +5394,104 @@ for the arrays. Outputs are under `$RESULTS_DIR/inkling2/{setup,load_check,clean
 - **Array concurrency:** the cap (`%N`) the allocation allows.
 - **CPU partition** for 03a (`CPU_PARTITION`), and whether its nodes are as fast per core as the
   M3 Pro the timings come from.
+
+## Step 15c-fix: diagnose the 01 load-check failure; pin the hub kernels
+
+**Status.** The first HPC load check (`hpc/01_load_check.sbatch`, job 25883601, one H100, commit 019e2c6)
+**failed**: logits over 20 prompts max |diff| 2.37465 (bf16 bound 0.2206), argmax 20/20, expert tensors
+bit-identical: False (`layer00.w13`, `layer00.w2`, `layer01.w13`, `layer01.w2`, `layer02.w13`, ...), peak GPU
+54.66 GB; transformers printed "Unknown quantization type, got modelopt ... we will skip the quantization".
+In Part 2 our codec was bit-identical to `Inkling2LoopDequantizeExperts` called directly on layer 0, so the real
+`from_pretrained` path differs from that direct call. **The decoder is not changed in this step**; the cause is
+not known until `01b` has run on the real checkpoint.
+
+### Task 1: decode diagnostic (`hpc/01b_decode_diag.sbatch`, not run here)
+
+`scripts/diag_inkling2_decode.py` (1 H100, 64 GB RAM, 30 min, offline):
+
+- **a.** loads the model with `H.load_model` (the same `from_pretrained` call as 01) and reports, for layers 0, 1
+  and 19, every expert parameter and buffer: name, shape, dtype, device, tensor class, bf16 / fp32 / still
+  quantized, |max|, finiteness, SHA-256, and whether it still equals the tensor the loader handed to the model;
+- **b.** traces the loading path with read-only wrappers (`LoaderTrace` in
+  `src/fault_lora/evaluation/inkling2_decode_diag.py`): the stored dtype and the materialized dtype of every
+  expert checkpoint tensor, every `Inkling2LoopDequantizeExperts` / `Interleave` call (input and output dtypes,
+  shapes, devices, torch default dtype), the expert-related missing / unexpected / mismatched keys and conversion
+  errors; for the traced layers it keeps the op's received inputs and re-runs the op's statements on the first
+  chunk, recording each intermediate's dtype (checked bit-identical to the op's own output). It prints file and
+  line of each statement on the path in the installed transformers (5.26.0: `core_model_loading.py` 1919, 1924,
+  1951 loader cast; 1466 `tensor.to(device, dtype)`; 794–815 the op; 250 `Interleave`;
+  `conversion_mapping.py` 2860, 2870 the mapping);
+- **c.** decodes the same tensors from the checkpoint with 11 math variants (ours on GPU and on CPU;
+  transformers' order in fp32; every step in bf16; two other fp32 orders; no outer scale; all sources cast to the
+  param dtype first; only amax cast; only the denominator cast; transformers' op on the checkpoint tensors), plus
+  transformers' op on the inputs it actually received, times every layout (w13: concatenated gate/up = current,
+  interleaved as stored, the inverse reorder, and the two transposes; w2: as stored, transposed). Per pair:
+  bit-identical, fraction of differing elements, max |diff|, max ULPs of the runtime dtype, and 5 sample elements
+  (the 5 largest ULP differences) with code, block scale, amax, denominator, fp32 outer factor, exact float64
+  value, ours, theirs and both bit patterns;
+- **d.** writes the closest variant (most tensors bit-identical, then fewest differing elements, then smallest
+  max ULP; checkpoint-computable variants only) into all 20 NVFP4 layers and repeats the 20-prompt logit
+  comparison; the same for our current decode as a same-job baseline;
+- **e.** writes `$RESULTS_DIR/inkling2/diag/decode_diag.json` and prints a summary ending in `DIAG DONE`.
+
+The variants are hypotheses to be measured, none is assumed. One measurement made here, on CPU, on a **tiny
+synthetic** NVFP4 checkpoint (the tiny model's experts replaced by random codes, fp8 scales and non-bf16-exact
+amax), through the real transformers 5.26.0 `from_pretrained` path (`tests/test_inkling2_decode_diag.py`): the
+loader materialized every expert source tensor as bfloat16 (U8, F8_E4M3 and F32 → bf16); the runtime tensors were
+**not** bit-identical to `ours_current`, and were bit-identical to `amax_cast_to_param_dtype_only`,
+`sources_cast_to_param_dtype` and the op on its received inputs. This says nothing yet about the real
+checkpoint; `01b` measures that.
+
+### Task 2: pinned hub kernels
+
+`from_pretrained` on CUDA needs three hub kernels (fetched by hand on HPC so far; build `torch214-cu130-x86_64-linux`):
+
+| repo | revision | requested by transformers 5.26.0 |
+|---|---|---|
+| `kernels-community/activation` | `4f0a0db9ca95992e611290b1c22809ff9e261117` | version 2 (`SiLU`) |
+| `kernels-community/einops` | `6e7a7a8cef4c5838c0048ed1e6d68159ffc21f62` | dependency in mamba-ssm's build metadata |
+| `kernels-community/mamba-ssm` | `e0af59c9cc2e04cf9510f9a99246c7ed2d7a0256` | version 7 (`causal_conv1d_fn`, `causal_conv1d_update`) |
+
+- `hpc/00b_prefetch_kernels.sbatch` (GPU node **with internet**, after `00_setup.sh`): downloads exactly these
+  revisions' build variant into the kernels cache (`$KERNELS_CACHE`, else `$HF_HOME/hub`), points the `refs/vN`
+  files that offline loading resolves (`kernels/_internals/_versions.py`) at them, checks files and refs, then
+  imports each requested kernel in an offline subprocess and fails unless every loaded build (dependencies
+  included) comes from a pinned revision. It records the Hub's current `v*` branch heads for comparison and
+  writes `$RESULTS_DIR/inkling2/setup/kernels.json`.
+- Every job checks the cache before doing any work (`_common` in `scripts/hpc_inkling2.py`, and the diagnostic)
+  and every `run_record` has a `kernels` field: repo, revision, SHA-256 over the build variant's files, refs,
+  kernel dependencies. A job stops with a message naming each problem (missing build, `refs/vN -> <other>`,
+  dependency at another revision, a requested kernel without a pin) and pointing to `00b`. Only `setup` and
+  `prefetch_kernels` record without failing. The check reads files only; it imports nothing.
+- Files: `src/fault_lora/evaluation/inkling2_kernels.py`, `hpc/00b_prefetch_kernels.sbatch`,
+  `scripts/hpc_inkling2.py prefetch-kernels`.
+
+### Tests
+
+- `tests/test_inkling2_decode_diag.py`: a fake runtime tensor equal to each variant × layout is reported
+  bit-identical and the closest pick is bit-identical; other variants are not; the global choice finds a
+  planted variant; ULP distance (±0 differ in bits by 0 ULP); every layout's index map; sample provenance on
+  planted 1/2/3-ULP changes; the loader trace on the tiny checkpoint (12 op calls, 6 `Interleave` calls, received
+  inputs reproduce the runtime tensors, wrappers removed afterwards); the whole script end to end on CPU.
+- `tests/test_inkling2_kernels.py`: a fake kernels cache passes; a missing kernel, another revision, a
+  dependency at another revision and an unpinned requested kernel each fail with their message; the installed
+  transformers requests activation v2 and mamba-ssm v7; `run_record` fails for jobs and records for setup.
+- Results: `tests/test_inkling2*.py` 75 passed in `.venv-inkling` (shellcheck 0.11.0 on PATH, so the
+  shellcheck test ran); main `.venv` 253 tests OK, 29 skipped. Hash-pinned files and the main `.venv` unchanged.
+
+### Commands (on the cluster, after `git pull` on `inkling2-mini`)
+
+```bash
+source hpc/cluster.env
+hpc/submit.sh hpc/00b_prefetch_kernels.sbatch                       # GPU node with internet
+tail -n 8 "$RESULTS_DIR"/logs/ink2-00b-kernels-<jobid>.out          # must end with KERNELS OK
+hpc/submit.sh hpc/01b_decode_diag.sbatch
+tail -n 60 "$RESULTS_DIR"/logs/ink2-01b-diag-<jobid>.out            # summary, ends with DIAG DONE
+# copy back: $RESULTS_DIR/inkling2/diag/decode_diag.json and $RESULTS_DIR/inkling2/setup/kernels.json
+```
+
+If `00b` cannot reach the Hub from a GPU node, it fails at the download; then the kernels must be prefetched
+from a node that has both, or the GPU partition's internet access must be confirmed.
 
 ## Next steps
 
