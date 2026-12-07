@@ -82,10 +82,11 @@ def cmd_prefetch_kernels(args):
     H.write_json(H.results_base() / "setup" / "kernels.json", {"record": record, "prefetch": log,
                                                                  "run_record": H.run_record("prefetch_kernels")})
     for repo, entry in record["kernels"].items():
-        print(f"  {repo} @ {entry['revision']} ({K.BUILD_VARIANT}): {entry['files']} files, sha256 {entry['files_sha256'][:16]}..., "
-              f"refs {entry['refs']}")
+        print(f"  {repo} @ {entry['revision']} build {entry['build']} (kernels selects {entry['selected_build']}): "
+              f"{entry['files']} files, sha256 {entry['files_sha256'][:16]}..., refs {entry['refs']}")
     for repo, loaded in log["offline_imports"].items():
-        print(f"  offline import {repo} v{loaded['version']}: {len(loaded['loaded_variant_paths'])} variant(s), all pinned")
+        print(f"  offline import {repo} v{loaded['version']}: loaded {loaded['loaded']}, all pinned")
+    print(f"kernels package {record['kernels_package']['installed']} (pinned {record['kernels_package']['pinned']})")
     print("KERNELS OK")
 
 

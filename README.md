@@ -5444,24 +5444,37 @@ checkpoint; `01b` measures that.
 
 ### Task 2: pinned hub kernels
 
-`from_pretrained` on CUDA needs three hub kernels (fetched by hand on HPC so far; build `torch214-cu130-x86_64-linux`):
+`from_pretrained` on CUDA needs three hub kernels. Pinned per kernel: repo, revision and build folder, as measured
+with `ls` in the cluster's cache that job 01 (25883601) loaded them from:
 
-| repo | revision | requested by transformers 5.26.0 |
-|---|---|---|
-| `kernels-community/activation` | `4f0a0db9ca95992e611290b1c22809ff9e261117` | version 2 (`SiLU`) |
-| `kernels-community/einops` | `6e7a7a8cef4c5838c0048ed1e6d68159ffc21f62` | dependency in mamba-ssm's build metadata |
-| `kernels-community/mamba-ssm` | `e0af59c9cc2e04cf9510f9a99246c7ed2d7a0256` | version 7 (`causal_conv1d_fn`, `causal_conv1d_update`) |
+| repo | revision | build folder | requested by transformers 5.26.0 |
+|---|---|---|---|
+| `kernels-community/activation` | `4f0a0db9ca95992e611290b1c22809ff9e261117` | `torch-stable-abi210-cu130-x86_64-linux` | version 2 (`SiLU`) |
+| `kernels-community/einops` | `6e7a7a8cef4c5838c0048ed1e6d68159ffc21f62` | `torch-cuda` | dependency in mamba-ssm's build metadata |
+| `kernels-community/mamba-ssm` | `e0af59c9cc2e04cf9510f9a99246c7ed2d7a0256` | `torch214-cu130-x86_64-linux` | version 7 (`causal_conv1d_fn`, `causal_conv1d_update`) |
+
+The `kernels` package itself is pinned too: `kernels==0.19.1` in `requirements-inkling.txt` (the version in the
+local `.venv-inkling`; confirm the cluster's with `pip show kernels`).
+
+The first `00b` run (job 25885316) failed in `require_kernels`: the check assumed one build folder,
+`torch214-cu130-x86_64-linux`, for all three kernels. Fixed by the per-kernel pins above.
 
 - `hpc/00b_prefetch_kernels.sbatch` (GPU node **with internet**, after `00_setup.sh`): downloads exactly these
-  revisions' build variant into the kernels cache (`$KERNELS_CACHE`, else `$HF_HOME/hub`), points the `refs/vN`
+  revisions' pinned build folders into the kernels cache (`$KERNELS_CACHE`, else `$HF_HOME/hub`), points the `refs/vN`
   files that offline loading resolves (`kernels/_internals/_versions.py`) at them, checks files and refs, then
   imports each requested kernel in an offline subprocess and fails unless every loaded build (dependencies
-  included) comes from a pinned revision. It records the Hub's current `v*` branch heads for comparison and
+  included) is a pinned (revision, build folder). It records the Hub's current `v*` branch heads for comparison and
   writes `$RESULTS_DIR/inkling2/setup/kernels.json`.
 - Every job checks the cache before doing any work (`_common` in `scripts/hpc_inkling2.py`, and the diagnostic)
-  and every `run_record` has a `kernels` field: repo, revision, SHA-256 over the build variant's files, refs,
-  kernel dependencies. A job stops with a message naming each problem (missing build, `refs/vN -> <other>`,
-  dependency at another revision, a requested kernel without a pin) and pointing to `00b`. Only `setup` and
+  and every `run_record` has a `kernels` field: the `kernels` package version, and per kernel repo, revision,
+  pinned build folder, the build folder the `kernels` package selects on this node, SHA-256 over the build
+  folder's files, refs, kernel dependencies. The selection is asked from the package (`get_variants_local` +
+  `resolve_variant` on the snapshot, the calls its offline resolver `resolve_hub_cache_kernel` makes), not
+  guessed; it must equal the pinned folder on any node with a visible GPU (and always in `00b`). On CPU-only
+  nodes (03a) it is recorded, not enforced: those jobs load no kernel, and the choice depends on the node's CUDA
+  runtime. A job stops with a message naming each problem (wrong `kernels` version, missing build folder with
+  the folders actually present, selected build differs, `refs/vN -> <other>`, dependency at another revision, a
+  requested kernel without a pin) and pointing to `00b`. Only `setup` and
   `prefetch_kernels` record without failing. The check reads files only; it imports nothing.
 - Files: `src/fault_lora/evaluation/inkling2_kernels.py`, `hpc/00b_prefetch_kernels.sbatch`,
   `scripts/hpc_inkling2.py prefetch-kernels`.
@@ -5473,11 +5486,15 @@ checkpoint; `01b` measures that.
   planted variant; ULP distance (±0 differ in bits by 0 ULP); every layout's index map; sample provenance on
   planted 1/2/3-ULP changes; the loader trace on the tiny checkpoint (12 op calls, 6 `Interleave` calls, received
   inputs reproduce the runtime tensors, wrappers removed afterwards); the whole script end to end on CPU.
-- `tests/test_inkling2_kernels.py`: a fake kernels cache passes; a missing kernel, another revision, a
-  dependency at another revision and an unpinned requested kernel each fail with their message; the installed
-  transformers requests activation v2 and mamba-ssm v7; `run_record` fails for jobs and records for setup.
-- Results: `tests/test_inkling2*.py` 75 passed in `.venv-inkling` (shellcheck 0.11.0 on PATH, so the
-  shellcheck test ran); main `.venv` 253 tests OK, 29 skipped. Hash-pinned files and the main `.venv` unchanged.
+- `tests/test_inkling2_kernels.py`: a fake kernels cache with each kernel in its own build folder passes (one
+  case per kernel); the right revision in another build folder fails (one case per kernel); a runtime selection
+  different from the pin fails when enforced and is only recorded otherwise; `selected_build` returns what
+  `kernels`' `resolve_variant` picks; a different `kernels` version fails; a missing kernel, another revision,
+  a dependency at another revision and an unpinned requested kernel each fail with their message; the installed
+  transformers requests activation v2 and mamba-ssm v7; `run_record` fails for jobs, records for setup, and
+  carries repo, revision and build per kernel.
+- Results: `tests/test_inkling2*.py` 81 passed in `.venv-inkling` (shellcheck 0.11.0 on PATH, so the
+  shellcheck test ran); main `.venv` 259 tests OK, 35 skipped (the Inkling tests that need transformers). Hash-pinned files and the main `.venv` unchanged.
 
 ### Commands (on the cluster, after `git pull` on `inkling2-mini`)
 
