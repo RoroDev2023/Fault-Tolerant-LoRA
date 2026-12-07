@@ -73,7 +73,8 @@ class VariantComparisonTests(unittest.TestCase):
         runtime = runtime_from(inputs, "amax_cast_to_param_dtype_only", "concat_gate_up")
         results = D.compare_all(inputs, runtime, "w13", math_names=math_names())
         self.assertIn(D.closest(results), {k for k, r in results.items() if r["bit_identical"]})
-        current = results["ours_current|concat_gate_up"]
+        self.assertTrue(results["ours_current|concat_gate_up"]["bit_identical"])     # Step 15c-fix default decode
+        current = results["ours_fp32_scales|concat_gate_up"]                       # the decode before Step 15c-fix
         self.assertFalse(current["bit_identical"])
         self.assertGreater(current["fraction_differing"], 0)
         self.assertGreater(current["max_ulp_diff"], 0)

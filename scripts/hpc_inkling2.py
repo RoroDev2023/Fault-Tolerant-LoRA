@@ -4,6 +4,9 @@
   prefetch-kernels  download the pinned hub kernels (GPU node with internet), point their version refs at them,
                check an offline import loads exactly those revisions -> setup/kernels.json
   load-check   transformers' load vs our code path (packed codes on CPU -> write_expert_weights) on 20 prompts
+
+load-check, pattern-task, eval-task and fault-task take --decode (default sources_cast_to_param_dtype, bit-identical to
+transformers' from_pretrained; fp32_scales = the old decode, only when asked for). Every run record names it.
   clean        prompt-format choice on prompt-selection-500, clean test accuracy, margins, 80% gate
   benchmark    N LoRA training steps (option A or B), seconds per step and peak memory
   pattern-task one 03a array task (CPU only): pattern, 9-check audit, per-layer checksums -> patterns/<task>/
@@ -130,12 +133,12 @@ def cmd_load_check(args):
             for which in ik.TENSORS:
                 scale, amax, denominator = source.scales(layer, which)
                 theirs = params[which].detach().cpu()
-                ours = nv.decode_packed(source.packed(layer, which), scale, amax, denominator, theirs.dtype)
+                ours = nv.decode_packed(source.packed(layer, which), scale, amax, denominator, theirs.dtype, decode=args.decode)
                 ours = nv.deinterleave_gate_up(ours) if which == "w13" else ours
                 tensors[f"layer{layer:02d}.{which}"] = {"dtype": str(theirs.dtype), "bit_identical": H.bit_equal(ours, theirs),
                                                         "max_abs_diff": float((ours.float() - theirs.float()).abs().max())}
                 params[which].detach().zero_()          # our path must supply every expert weight of layers 0-19
-        ik.write_expert_weights(model, source, ik.FAULT_LAYERS)
+        ik.write_expert_weights(model, source, ik.FAULT_LAYERS, decode=args.decode)
     candidate = H.last_logits(model, prompts, device)
     comparison = H.compare_logits(reference, candidate)
     identical = all(t["bit_identical"] for t in tensors.values())
@@ -144,8 +147,10 @@ def cmd_load_check(args):
                                             "source": f"first {len(sentences)} of sst2-validation-872", "token_lengths": [len(p) for p in prompts]},
               "logits": comparison, "expert_tensors_bit_identical": identical, "expert_tensors": tensors,
               "load_seconds": load_seconds, "peak_memory": H.peak_memory(device),
-              "run_record": H.run_record("load_check", inputs=inputs)}
+              "expert_decode": nv.decode_record(args.decode),
+              "run_record": H.run_record("load_check", inputs=inputs, decode=args.decode)}
     H.write_json(H.results_base() / "load_check" / "load_check.json", result)
+    print(f"Decode variant: {args.decode}")
     print(f"Logits over {len(prompts)} prompts: max |diff| {comparison['max_abs_diff']:.6g} (bf16 bound {comparison['bound']:.4g}); "
           f"argmax matches {comparison['argmax_matches']}/{comparison['prompts']}; expert tensors bit-identical: {identical}")
     print(f"Peak GPU memory allocated: {H.gigabytes(result['peak_memory']['max_allocated_bytes'])} "
@@ -253,6 +258,12 @@ def cmd_benchmark(args):
           f"reserved {H.gigabytes(result['peak_memory_training']['max_reserved_bytes'])}")
 
 
+def nv_record(args):
+    from fault_lora.memory import nvfp4_codes as nv
+
+    return nv.decode_record(args.decode)
+
+
 def array_task(args):
     """The grid task of this array index (--index, else $SLURM_ARRAY_TASK_ID); the same mapping for 03, 03a and 03b."""
     index = args.index if args.index is not None else int(os.environ["SLURM_ARRAY_TASK_ID"])
@@ -279,7 +290,7 @@ def cmd_pattern_task(args):
         timings["pattern_seconds"] = time.monotonic() - started
         print(f"pattern: {pattern['totals']['faults']:,} faults in {timings['pattern_seconds']:.0f} s", flush=True)
         started = time.monotonic()
-        checks = audit_pattern(source, pattern)
+        checks = audit_pattern(source, pattern, decode=args.decode)
         timings["audit_seconds"] = time.monotonic() - started
         print(f"audit: all {len(checks)} checks passed in {timings['audit_seconds']:.0f} s", flush=True)
     started = time.monotonic()
@@ -293,8 +304,8 @@ def cmd_pattern_task(args):
               "layer_checksums": checksums, "layer_checksum_rule": P.__doc__.split("Per-layer checksum")[1].strip(),
               "pattern_digest": digest, "pattern_json_sha256": pattern_sha, "audit_json_sha256": H.sha256_file(out / P.AUDIT_FILE),
               "audit_passed": all(c["passed"] for c in checks.values()), "audit_checks": {k: c["passed"] for k, c in checks.items()},
-              "pattern_totals": pattern["totals"], "timings": timings,
-              "run_record": H.run_record("pattern_task", seeds={"pattern_seed": t["seed"], "derived_seed_rule": ik.SEED_RULE},
+              "pattern_totals": pattern["totals"], "timings": timings, "expert_decode": nv_record(args),
+              "run_record": H.run_record("pattern_task", decode=args.decode, seeds={"pattern_seed": t["seed"], "derived_seed_rule": ik.SEED_RULE},
                                          inputs=inputs, extra={"pattern_checksums": {"digest": digest, "records": len(pattern["record_order"]),
                                                                                      "layers": len(checksums)}})}
     H.write_json(out / P.RECORD_FILE, record)          # last: its presence marks the task as done
@@ -313,6 +324,9 @@ def cmd_eval_task(args):
     setup, inputs = _common()
     # Refuse before touching the GPU: no 03a record, or one that disagrees with pattern.json / the task / the checkpoint.
     pattern, record = P.verify_pattern_record(base, t, checkpoint_files_sha256=inputs["files_sha256"])
+    pattern_decode = (record.get("expert_decode") or {}).get("variant")
+    if pattern_decode is not None and pattern_decode != args.decode:
+        sys.exit(f"03a record decoded with {pattern_decode!r} (audit), this 03b run with {args.decode!r}: use the same --decode")
     record_path = P.pattern_dir(base, t) / P.RECORD_FILE
     device = H.require_gpu()
     H.require_gate()
@@ -328,7 +342,7 @@ def cmd_eval_task(args):
         H.reset_peak_memory(device)
         model, timings["load_seconds"] = H.load_model(snapshot, device)
         verifier = P.RegeneratedLayerChecksums(pattern, record["layer_checksums"])
-        change, timings["build_seconds"] = H.build_faulty_weights(model, source, pattern, on_entry=verifier)
+        change, timings["build_seconds"] = H.build_faulty_weights(model, source, pattern, on_entry=verifier, decode=args.decode)
         verified = verifier.verify()
         print(f"faulty weights built in {timings['build_seconds']:.0f} s; all {len(verified)} regenerated layer checksums "
               "match the 03a record", flush=True)
@@ -345,10 +359,11 @@ def cmd_eval_task(args):
               "pattern_record": {"path": str(record_path), "record_json_sha256": record_sha, "layers_verified": len(verified),
                                  "layer_checksums": verified, "audit_utc": record["run_record"]["utc"],
                                  "audit_slurm": record["run_record"].get("slurm", {})},
-              "fault_change": change,
-              "fault_change_units": "decoded float32 weight units (code value x block scale x amax / denominator), before the bf16 cast",
+              "fault_change": change, "expert_decode": nv_record(args), "pattern_record_expert_decode": pattern_decode,
+              "fault_change_units": "decoded float32 weight units (code value x block scale x amax / denominator, scales as the "
+                                    "decode variant uses them), before the bf16 cast",
               "timings": timings, "peak_memory": H.peak_memory(device),
-              "run_record": H.run_record("eval_task", seeds={"pattern_seed": t["seed"], "derived_seed_rule": ik.SEED_RULE},
+              "run_record": H.run_record("eval_task", decode=args.decode, seeds={"pattern_seed": t["seed"], "derived_seed_rule": ik.SEED_RULE},
                                          inputs=dict(inputs, prompt_choice_sha256=H.sha256_file(base / "clean" / "prompt_choice.json"),
                                                      pattern_record_sha256=record_sha),
                                          extra={"pattern_checksums": {"digest": digest, "records": len(pattern["record_order"]),
@@ -387,7 +402,7 @@ def cmd_fault_task(args):
         H.write_json(out / "pattern.json", pattern)
         print(f"pattern: {pattern['totals']['faults']:,} faults in {timings['pattern_seconds']:.0f} s", flush=True)
         started = time.monotonic()
-        checks = audit_pattern(source, pattern)
+        checks = audit_pattern(source, pattern, decode=args.decode)
         timings["audit_seconds"] = time.monotonic() - started
         H.write_json(out / "audit.json", checks)
         print(f"audit: all {len(checks)} checks passed in {timings['audit_seconds']:.0f} s", flush=True)
@@ -396,7 +411,7 @@ def cmd_fault_task(args):
         inputs["sets_sha256"] = sets["hashes"]
         H.reset_peak_memory(device)
         model, timings["load_seconds"] = H.load_model(snapshot, device)
-        change, timings["build_seconds"] = H.build_faulty_weights(model, source, pattern)
+        change, timings["build_seconds"] = H.build_faulty_weights(model, source, pattern, decode=args.decode)
         print(f"faulty weights built in {timings['build_seconds']:.0f} s", flush=True)
     tests = H.evaluate(model, tokenizer, sets, list(T.TEST_SETS), choice["prompt_format"], choice["label_ids"], choice["pad_id"], device)
     view = H.save_margins(out, tests)
@@ -404,10 +419,11 @@ def cmd_fault_task(args):
     result = {"task": t, "pipeline": "03 (deprecated single job)", "prompt_format": choice["prompt_format"], "accuracy": {n: v["accuracy"] for n, v in view.items()},
               "details": view, "pattern_totals": pattern["totals"], "pattern_digest": digest,
               "pattern_json_sha256": H.sha256_file(out / "pattern.json"),
-              "audit_passed": all(c["passed"] for c in checks.values()), "fault_change": change,
-              "fault_change_units": "decoded float32 weight units (code value x block scale x amax / denominator), before the bf16 cast",
+              "audit_passed": all(c["passed"] for c in checks.values()), "fault_change": change, "expert_decode": nv_record(args),
+              "fault_change_units": "decoded float32 weight units (code value x block scale x amax / denominator, scales as the "
+                                    "decode variant uses them), before the bf16 cast",
               "timings": timings, "peak_memory": H.peak_memory(device),
-              "run_record": H.run_record("fault_task", seeds={"pattern_seed": t["seed"], "derived_seed_rule": ik.SEED_RULE},
+              "run_record": H.run_record("fault_task", decode=args.decode, seeds={"pattern_seed": t["seed"], "derived_seed_rule": ik.SEED_RULE},
                                          inputs=dict(inputs, prompt_choice_sha256=H.sha256_file(H.results_base() / "clean" / "prompt_choice.json")),
                                          extra={"pattern_checksums": {"digest": digest, "records": len(pattern["record_order"])}})}
     H.write_json(out / T.RESULT_FILE, result)
@@ -420,7 +436,14 @@ def main(argv=None):
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("setup")
     sub.add_parser("prefetch-kernels")
-    sub.add_parser("load-check")
+    from fault_lora.memory import nvfp4_codes as nv
+
+    def add_decode(p):
+        p.add_argument("--decode", choices=sorted(nv.DECODE_VARIANTS), default=nv.DEFAULT_DECODE,
+                       help=f"NVFP4 decode of the expert codes (default {nv.DEFAULT_DECODE}: bit-identical to transformers' "
+                            f"from_pretrained; {nv.DECODE_FP32_SCALES}: the old decode, only on request)")
+        return p
+    add_decode(sub.add_parser("load-check"))
     sub.add_parser("clean")
     bench = sub.add_parser("benchmark")
     bench.add_argument("--option", choices=("A", "B"), required=True)
@@ -428,7 +451,7 @@ def main(argv=None):
     bench.add_argument("--batch-size", type=int, default=8)
     bench.add_argument("--seed", type=int, default=42)
     for name in ("pattern-task", "eval-task", "fault-task"):
-        sub.add_parser(name).add_argument("--index", type=int, help="array index (default: $SLURM_ARRAY_TASK_ID)")
+        add_decode(sub.add_parser(name)).add_argument("--index", type=int, help="array index (default: $SLURM_ARRAY_TASK_ID)")
     args = parser.parse_args(argv)
     {"setup": cmd_setup, "prefetch-kernels": cmd_prefetch_kernels, "load-check": cmd_load_check, "clean": cmd_clean, "benchmark": cmd_benchmark,
      "pattern-task": cmd_pattern_task, "eval-task": cmd_eval_task, "fault-task": cmd_fault_task}[args.command](args)

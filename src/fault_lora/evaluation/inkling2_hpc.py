@@ -95,8 +95,8 @@ def require_kernels():
     return K.require_kernels()
 
 
-def run_record(stage, *, seeds=None, inputs=None, extra=None):
-    """Provenance of one run: code, packages, hub kernels, hardware, seeds, input hashes."""
+def run_record(stage, *, seeds=None, inputs=None, extra=None, decode=None):
+    """Provenance of one run: code, packages, hub kernels, NVFP4 decode variant, hardware, seeds, input hashes."""
     record = {"stage": stage, "utc": datetime.now(timezone.utc).isoformat(timespec="seconds"), "host": socket.gethostname(),
               "python": platform.python_version(), "platform": platform.platform(),
               "git": {"commit": _run(["git", "-C", str(REPO_ROOT), "rev-parse", "HEAD"]),
@@ -105,7 +105,8 @@ def run_record(stage, *, seeds=None, inputs=None, extra=None):
               "packages": {d.metadata["Name"]: d.version for d in sorted(importlib.metadata.distributions(), key=lambda d: d.metadata["Name"].lower())},
               "torch": {"version": torch.__version__, "cuda": torch.version.cuda, "cudnn": torch.backends.cudnn.version() if torch.backends.cudnn.is_available() else None},
               "slurm": {k: v for k, v in os.environ.items() if k in ("SLURM_JOB_ID", "SLURM_ARRAY_JOB_ID", "SLURM_ARRAY_TASK_ID", "SLURM_JOB_PARTITION", "SLURM_JOB_ACCOUNT", "SLURM_JOB_NODELIST", "SLURM_CPUS_PER_TASK")},
-              "seeds": seeds or {}, "inputs": inputs or {}, "kernels": kernels_record(stage)}
+              "seeds": seeds or {}, "inputs": inputs or {}, "kernels": kernels_record(stage),
+              "expert_decode": nv.decode_record(decode)}
     if torch.cuda.is_available():
         props = torch.cuda.get_device_properties(0)
         record["gpu"] = {"name": props.name, "total_memory_bytes": props.total_memory, "capability": f"{props.major}.{props.minor}",
@@ -289,12 +290,14 @@ def save_margins(directory, results):
 class FaultChange:
     """Per-region counts and |change| of decoded weight values (float32, before the bf16 cast) caused by faults.
 
-    change = (E2M1[after] - E2M1[before]) * block_scale * amax / denominator at each faulted cell. A -0/+0 flip
+    change = (E2M1[after] - E2M1[before]) * block_scale * amax / denominator at each faulted cell, with the scales
+    as the decode variant uses them (default: rounded to bf16 first, as transformers does). A -0/+0 flip
     is a fault with change 0 and is also counted separately.
     """
 
-    def __init__(self, source):
+    def __init__(self, source, decode=None):
         self.source = source
+        self.decode = nv.check_decode(decode)
         self.values = torch.tensor(nv.LEVEL_VALUES, dtype=torch.float32)
         self.stats = {}
         self._scales = None
@@ -305,11 +308,11 @@ class FaultChange:
     def __call__(self, layer, which, expert, entry):
         if self._scales is None or self._scales[0] != (layer, which):
             scale, amax, denominator = self.source.scales(layer, which)
-            self._scales = ((layer, which), scale, nv.expert_factor(amax, denominator))
+            self._scales = ((layer, which), *nv.decode_scales(scale, amax, denominator, decode=self.decode))
         _, scale, factor = self._scales
         positions = entry["positions"]
         before, after = entry["before_levels"].long(), entry["after_levels"].long()
-        block = scale[expert].reshape(-1)[positions // nv.BLOCK].float()
+        block = scale[expert].reshape(-1)[positions // nv.BLOCK]
         change = ((self.values[after] - self.values[before]) * block * factor[expert]).abs()
         flips = ((before == nv.NEG_ZERO_LEVEL) | (before == nv.POS_ZERO_LEVEL)) & ((after == nv.NEG_ZERO_LEVEL) | (after == nv.POS_ZERO_LEVEL))
         for region in (self._region(layer), "all"):
@@ -340,12 +343,14 @@ def pattern_digest(pattern):
     return digest.hexdigest()
 
 
-def build_faulty_weights(model, source, pattern, on_entry=None):
-    """Regenerate (checksum-verified), apply, decode and copy into the model; layers outside the pattern stay clean.
+def build_faulty_weights(model, source, pattern, on_entry=None, *, decode=None):
+    """Regenerate (checksum-verified), apply to the codes, decode and copy into the model; layers outside the pattern
+    stay as loaded.
 
     ``on_entry(layer, which, expert, entry)``, if given, also sees every regenerated record (after the statistics).
+    ``decode``: nvfp4_codes decode variant (None = default, bit-identical to from_pretrained).
     """
-    change = FaultChange(source)
+    change = FaultChange(source, decode)
 
     def hook(layer, which, expert, entry):
         change(layer, which, expert, entry)
@@ -353,7 +358,7 @@ def build_faulty_weights(model, source, pattern, on_entry=None):
             on_entry(layer, which, expert, entry)
 
     started = time.monotonic()
-    ik.write_expert_weights(model, source, pattern["layers"], pattern, on_entry=hook)
+    ik.write_expert_weights(model, source, pattern["layers"], pattern, on_entry=hook, decode=decode)
     regions = {"all"} | {change._region(layer) for layer in pattern["layers"]}
     summary = change.summary(regions)
     totals = pattern["totals"]

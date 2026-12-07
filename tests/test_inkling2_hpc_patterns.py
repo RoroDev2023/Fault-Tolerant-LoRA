@@ -150,7 +150,7 @@ class PatternRecordTests(unittest.TestCase):
     def test_build_faulty_weights_passes_entries_to_the_extra_hook(self):
         seen = []
         model = mock.Mock()
-        with mock.patch.object(ik, "write_expert_weights", lambda m, s, layers, p, on_entry: [
+        with mock.patch.object(ik, "write_expert_weights", lambda m, s, layers, p, on_entry, **kw: [
                 on_entry(layer, w, e, ik.materialize(s, p, ik.record_name(layer, w, e)))
                 for layer in layers for w in ik.TENSORS for e in range(EXPERTS)]):
             summary, _ = H.build_faulty_weights(model, self.source, self.pattern, on_entry=lambda *a: seen.append(a[:3]))

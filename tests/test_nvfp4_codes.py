@@ -65,10 +65,17 @@ class CodecTests(unittest.TestCase):
     def test_matches_transformers_dequantization_bitwise(self):
         packed, scale, amax, denominator = random_expert_tensors(experts=10)   # > one 8-expert chunk
         # without a model the op falls back to bfloat16, the dtype it loads the experts in
-        ref = Inkling2LoopDequantizeExperts().convert({"w": packed, "s": scale, "a": amax, "d": denominator}, ["w", "s", "a", "d"], ["out"])["out"]
-        ours = nv.decode_packed(packed, scale, amax, denominator, torch.bfloat16)
+        op = lambda *t: Inkling2LoopDequantizeExperts().convert(dict(zip("wsad", t)), list("wsad"), ["out"])["out"]
+        # the op called on the stored tensors (Part 2's comparison) = the old fp32-scale decode
+        ref = op(packed, scale, amax, denominator)
+        old = nv.decode_packed(packed, scale, amax, denominator, torch.bfloat16, decode=nv.DECODE_FP32_SCALES)
         self.assertEqual(ref.dtype, torch.bfloat16)
-        self.assertTrue(torch.equal(ours.view(torch.int16), ref.view(torch.int16)))
+        self.assertTrue(torch.equal(old.view(torch.int16), ref.view(torch.int16)))
+        # from_pretrained's loader casts every source to bf16 before the op = the default decode (Step 15c-fix)
+        loaded = op(*(t.to(torch.bfloat16) for t in (packed, scale, amax, denominator)))
+        ours = nv.decode_packed(packed, scale, amax, denominator, torch.bfloat16)
+        self.assertTrue(torch.equal(ours.view(torch.int16), loaded.view(torch.int16)))
+        self.assertFalse(torch.equal(ours.view(torch.int16), old.view(torch.int16)))     # amax here is not bf16-exact
         hf_gate_up = Interleave(dim=1).convert({"x": nv.decode_packed(packed, scale, amax, denominator)}, ["x"], ["y"])["y"]
         self.assertTrue(torch.equal(nv.deinterleave_gate_up(nv.decode_packed(packed, scale, amax, denominator)), hf_gate_up))
 

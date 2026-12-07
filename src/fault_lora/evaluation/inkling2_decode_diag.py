@@ -95,10 +95,12 @@ def _ours_cpu(packed, scale, amax, denominator, dtype):
 
 
 MATH_VARIANTS = {
-    "ours_current": ("fault_lora.memory.nvfp4_codes.decode_packed on the job's device (the decode 01 checks)",
-                     lambda p, s, a, d, t: nv.decode_packed(p, s, a, d, t)),
-    "ours_current_cpu": ("the same decode_packed on CPU, as 01_load_check ran it",
+    "ours_current": ("fault_lora.memory.nvfp4_codes.decode_packed with its default decode, on the job's device "
+                     "(the decode 01 checks)", lambda p, s, a, d, t: nv.decode_packed(p, s, a, d, t)),
+    "ours_current_cpu": ("the same decode_packed on CPU, as 01_load_check runs it",
                          _ours_cpu),
+    "ours_fp32_scales": ("decode_packed(decode='fp32_scales'): the decode used before Step 15c-fix",
+                         lambda p, s, a, d, t: nv.decode_packed(p, s, a, d, t, decode=nv.DECODE_FP32_SCALES)),
     "fp32_hf_order": ("float32, transformers' byte table and order: (E2M1*block_scale)*(amax/den), one final cast",
                       lambda p, s, a, d, t: _decode(p, s, a, d, t)),
     "bf16_every_step": ("the same order with every operand and product in bfloat16",

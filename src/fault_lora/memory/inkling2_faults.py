@@ -260,10 +260,14 @@ def faulty_packed(source, pattern, layer, which, on_entry=None):
     return out
 
 
-def faulty_decoded(source, pattern, layer, which, dtype=torch.bfloat16, on_entry=None):
-    """Decoded weight in transformers' layout (gate_up_proj de-interleaved), faults applied; all scales reliable."""
+def faulty_decoded(source, pattern, layer, which, dtype=torch.bfloat16, on_entry=None, *, decode=None):
+    """Decoded weight in transformers' layout (gate_up_proj de-interleaved), faults applied; all scales reliable.
+
+    Faults are applied to the 4-bit codes first (``faulty_packed``); ``decode`` (nvfp4_codes variant, default
+    bit-identical to from_pretrained) only sets how the faulty codes become weights.
+    """
     scale, amax, denominator = source.scales(layer, which)
-    weight = nv.decode_packed(faulty_packed(source, pattern, layer, which, on_entry), scale, amax, denominator, dtype)
+    weight = nv.decode_packed(faulty_packed(source, pattern, layer, which, on_entry), scale, amax, denominator, dtype, decode=decode)
     return nv.deinterleave_gate_up(weight) if which == "w13" else weight
 
 
@@ -282,8 +286,10 @@ def expert_parameters(model, layer):
 
 
 @torch.no_grad()
-def write_expert_weights(model, source, layers, pattern=None, on_entry=None):
+def write_expert_weights(model, source, layers, pattern=None, on_entry=None, *, decode=None):
     """Decode (clean, or with ``pattern`` applied) and copy into the model's expert parameters, layer by layer.
+
+    ``decode``: nvfp4_codes decode variant; None = DEFAULT_DECODE (bit-identical to transformers' from_pretrained).
 
     Only the packed codes of one fused tensor and its decoded copy are held at a time; the source is not modified.
     """
@@ -292,10 +298,10 @@ def write_expert_weights(model, source, layers, pattern=None, on_entry=None):
         for which in TENSORS:
             if pattern is None:
                 scale, amax, denominator = source.scales(layer, which)
-                value = nv.decode_packed(source.packed(layer, which), scale, amax, denominator, params[which].dtype)
+                value = nv.decode_packed(source.packed(layer, which), scale, amax, denominator, params[which].dtype, decode=decode)
                 value = nv.deinterleave_gate_up(value) if which == "w13" else value
             else:
-                value = faulty_decoded(source, pattern, layer, which, params[which].dtype, on_entry)
+                value = faulty_decoded(source, pattern, layer, which, params[which].dtype, on_entry, decode=decode)
             if value.shape != params[which].shape:
                 raise ValueError(f"Layer {layer} {which}: decoded {tuple(value.shape)} vs parameter {tuple(params[which].shape)}")
             params[which].copy_(value.to(params[which].device))

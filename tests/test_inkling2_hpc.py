@@ -163,7 +163,8 @@ class FaultChangeTests(unittest.TestCase):
         direct = {"looped": 0.0, "nonlooped": 0.0}
         for layer in (0, 6, 18):
             for which in ik.TENSORS:
-                scale, amax, den = source.scales(layer, which)
+                # FaultChange uses the scales as the default decode does for bf16 params: rounded to bf16 first
+                scale, amax, den = (t.to(torch.bfloat16) for t in source.scales(layer, which))
                 faulty = nv.decode_packed(ik.faulty_packed(source, pattern, layer, which, on_entry=change), scale, amax, den, torch.float32)
                 clean = nv.decode_packed(source.packed(layer, which), scale, amax, den, torch.float32)
                 direct["looped" if layer == 6 else "nonlooped"] += float((faulty - clean).abs().double().sum())

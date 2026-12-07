@@ -14,6 +14,21 @@ dequantizes with that op.
 - One float8_e4m3fn block scale per 16 consecutive values along the last axis.
 - One factor per expert: ``amax / outer_scale_denominator`` (float32).
 - value = (E2M1[c] * float(block_scale)) * factor, all float32, then cast to the param dtype.
+
+Decode variants (Step 15c-fix). ``from_pretrained`` does not call the op on the checkpoint tensors as stored: the
+loader (``core_model_loading.py`` ``convert_and_load_state_dict_in_model``, lines 1919-1951; the cast in
+``_materialize_copy``, line 1466) first casts every source tensor to the param dtype (bf16): uint8 codes, fp8 block
+scales, fp32 amax and fp32 denominator. The op then computes in float32 (lines 804-815). Measured on the real
+checkpoint (HPC job 25885846): the runtime expert tensors of layers 0, 1, 19 are bit-identical to that, and our
+earlier fp32-scale decode differed in 21-23% of elements by 1 bf16 ULP (logits max |diff| 2.37 over 20 prompts).
+
+- ``sources_cast_to_param_dtype`` (DEFAULT): block scale, amax and denominator first rounded to the output dtype,
+  then the op's float32 math, then the cast. Bit-identical to transformers 5.26.0 ``from_pretrained``. (The uint8
+  codes survive the cast exactly; fp8 e4m3 scales are exact in bf16, so in bf16 only amax and the denominator
+  actually round.)
+- ``fp32_scales`` (old, only on request): the op on the stored fp32 amax / denominator, as Part 2 compared.
+
+Faults act on the codes before decoding; the variant only changes how codes become weights.
 - The checkpoint's ``w13`` rows interleave gate and up (row 2i = gate i, row 2i+1 = up i);
   transformers' ``gate_up_proj`` holds all gate rows, then all up rows.
 
@@ -68,32 +83,68 @@ def levels_to_codes(levels):
     return torch.tensor(LEVEL_TO_CODE, dtype=torch.uint8, device=levels.device)[levels.long()]
 
 
-def expert_factor(amax, outer_scale_denominator):
+DECODE_TRANSFORMERS = "sources_cast_to_param_dtype"
+DECODE_FP32_SCALES = "fp32_scales"
+DECODE_VARIANTS = {
+    DECODE_TRANSFORMERS: "block scale, amax and outer-scale denominator rounded to the output dtype first (as transformers "
+                         "5.26.0's loader casts them), then (E2M1*block_scale)*(amax/den) in float32, one final cast",
+    DECODE_FP32_SCALES: "OLD: (E2M1*block_scale)*(amax/den) in float32 on the stored fp32 amax / denominator, one final cast; "
+                        "differs from transformers' from_pretrained by up to 1 bf16 ULP",
+}
+DEFAULT_DECODE = DECODE_TRANSFORMERS
+
+
+def check_decode(decode):
+    decode = DEFAULT_DECODE if decode is None else decode
+    if decode not in DECODE_VARIANTS:
+        raise ValueError(f"Unknown decode variant {decode!r}; choose one of {sorted(DECODE_VARIANTS)}")
+    return decode
+
+
+def decode_record(decode=None):
+    """What run records store about the decode."""
+    decode = check_decode(decode)
+    return {"variant": decode, "default": decode == DEFAULT_DECODE, "description": DECODE_VARIANTS[decode]}
+
+
+def decode_scales(block_scale, amax, outer_scale_denominator, dtype=torch.bfloat16, decode=None):
+    """(block scale, expert factor) as float32, exactly as the decode variant uses them."""
+    if check_decode(decode) == DECODE_TRANSFORMERS:
+        block_scale, amax, outer_scale_denominator = (t.to(dtype) for t in (block_scale, amax, outer_scale_denominator))
+    return block_scale.float(), amax.float() / outer_scale_denominator.float()
+
+
+def expert_factor(amax, outer_scale_denominator, dtype=torch.bfloat16, decode=None):
+    if check_decode(decode) == DECODE_TRANSFORMERS:
+        amax, outer_scale_denominator = amax.to(dtype), outer_scale_denominator.to(dtype)
     return amax.float() / outer_scale_denominator.float()
 
 
-def decode_codes(codes, block_scale, amax, outer_scale_denominator, dtype=torch.bfloat16, *, experts_per_chunk=8):
-    """codes [E, R, C] uint8 -> [E, R, C] ``dtype``, with transformers' arithmetic and order of operations."""
+def decode_codes(codes, block_scale, amax, outer_scale_denominator, dtype=torch.bfloat16, *, experts_per_chunk=8, decode=None):
+    """codes [E, R, C] uint8 -> [E, R, C] ``dtype``, with transformers' arithmetic and order of operations.
+
+    ``decode``: None / DEFAULT_DECODE (bit-identical to from_pretrained) or DECODE_FP32_SCALES (old, explicit only).
+    """
     _check_uint8(codes, "codes")
     num_experts, rows, columns = codes.shape
     if tuple(block_scale.shape) != (num_experts, rows, columns // BLOCK) or columns % BLOCK:
         raise ValueError(f"Block scale shape {tuple(block_scale.shape)} does not fit codes {tuple(codes.shape)}")
     if tuple(amax.shape) != (num_experts,) or outer_scale_denominator.numel() != 1:
         raise ValueError("amax must be [num_experts] and the outer scale denominator a single value")
-    table = torch.tensor(E2M1_VALUES, device=codes.device)
-    factor = expert_factor(amax, outer_scale_denominator)
+    table = torch.tensor(E2M1_VALUES, dtype=torch.float32, device=codes.device)
+    scales, factor = decode_scales(block_scale, amax, outer_scale_denominator, dtype, decode)
     output = torch.empty(num_experts, rows, columns, dtype=dtype, device=codes.device)
     for start in range(0, num_experts, experts_per_chunk):
         experts = slice(start, start + experts_per_chunk)
-        scale = block_scale[experts].float()
+        scale = scales[experts]
         values = table[codes[experts].long()].view(*scale.shape, BLOCK) * scale[..., None]
         values = values * factor[experts, None, None, None]
         output[experts] = values.reshape(-1, rows, columns).to(dtype)
     return output
 
 
-def decode_packed(packed, block_scale, amax, outer_scale_denominator, dtype=torch.bfloat16):
-    return decode_codes(unpack(packed), block_scale, amax, outer_scale_denominator, dtype)
+def decode_packed(packed, block_scale, amax, outer_scale_denominator, dtype=torch.bfloat16, *, decode=None):
+    return decode_codes(unpack(packed), block_scale, amax, outer_scale_denominator, dtype, decode=decode)
 
 
 def deinterleave_gate_up(tensor):

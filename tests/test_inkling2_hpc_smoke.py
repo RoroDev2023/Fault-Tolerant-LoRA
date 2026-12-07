@@ -193,10 +193,17 @@ class StageSmokeTests(unittest.TestCase):
             self.assertEqual(set(record["layer_checksums"]), {str(l) for l in record["layers"]})
             self.assertEqual(record["pattern_json_sha256"], H.sha256_file(out / P.PATTERN_FILE))
             self.assertIsNone(record["run_record"]["gpu"])
+            self.assertEqual(record["expert_decode"]["variant"], "sources_cast_to_param_dtype")         # pattern record names the decode
+            self.assertEqual(record["run_record"]["expert_decode"]["variant"], "sources_cast_to_param_dtype")
         record_text = (P.pattern_dir(self.base, T.task(0)) / P.RECORD_FILE).read_text()
         self.cli.main(["pattern-task", "--index", "0"])              # finished 03a task is skipped
         self.assertEqual((P.pattern_dir(self.base, T.task(0)) / P.RECORD_FILE).read_text(), record_text)
 
+        gpu_calls = []
+        with mock.patch.object(H, "require_gpu", lambda *a, **k: gpu_calls.append(1) or torch.device("cpu")):
+            with self.assertRaisesRegex(SystemExit, "use the same --decode"):          # 03a audited with the default decode
+                self.cli.main(["eval-task", "--index", "0", "--decode", "fp32_scales"])
+        self.assertEqual(gpu_calls, [])
         for index in indices:
             self.cli.main(["eval-task", "--index", str(index)])
             t = T.task(index)
@@ -204,6 +211,8 @@ class StageSmokeTests(unittest.TestCase):
             result = json.loads((out / T.RESULT_FILE).read_text())
             record = json.loads((P.pattern_dir(self.base, t) / P.RECORD_FILE).read_text())
             self.assertEqual(result["pipeline"], "03a+03b")
+            self.assertEqual(result["expert_decode"]["variant"], "sources_cast_to_param_dtype")
+            self.assertEqual(result["pattern_record_expert_decode"], "sources_cast_to_param_dtype")
             self.assertEqual(result["pattern_digest"], record["pattern_digest"])
             self.assertEqual(result["pattern_record"]["layer_checksums"], record["layer_checksums"])
             self.assertEqual(result["pattern_record"]["layers_verified"], len(record["layers"]))

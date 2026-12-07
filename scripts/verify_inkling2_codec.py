@@ -4,6 +4,10 @@ For each layer in the slice file: decode w13 and w2 with fault_lora.memory.nvfp4
 transformers' own loading ops (Inkling2LoopDequantizeExperts, then Interleave(dim=1) for
 gate_up_proj), compare bitwise in bfloat16, and record the code statistics.
 
+Step 15c-fix: two comparisons per tensor. The default decode against the op on the sources cast to bf16 first (what
+from_pretrained's loader hands the op), and the old fp32_scales decode against the op on the stored tensors (Part 2's
+comparison).
+
 Usage: .venv-inkling/bin/python scripts/verify_inkling2_codec.py results/inkling2/checkpoint_slices/layers00_experts.safetensors
 """
 
@@ -26,17 +30,22 @@ from fault_lora.memory import nvfp4_codes as nv  # noqa: E402
 def compare(slices, layer, which):
     prefix = f"model.llm.layers.{layer}.mlp.experts.{which}_weight"
     packed, scale, amax, denominator = (slices.get_tensor(prefix + s) for s in ("", "_scale", "_amax", "_outer_scale_denominator"))
-    ref = Inkling2LoopDequantizeExperts().convert({"w": packed, "s": scale, "a": amax, "d": denominator}, ["w", "s", "a", "d"], ["out"])["out"]
+    op = lambda *t: Inkling2LoopDequantizeExperts().convert(dict(zip("wsad", t)), list("wsad"), ["out"])["out"]
+    ref = op(*(t.to(torch.bfloat16) for t in (packed, scale, amax, denominator)))      # as from_pretrained's loader feeds it
     ours = nv.decode_packed(packed, scale, amax, denominator, torch.bfloat16)
+    ref_stored = op(packed, scale, amax, denominator)
+    old = nv.decode_packed(packed, scale, amax, denominator, torch.bfloat16, decode=nv.DECODE_FP32_SCALES)
     if which == "w13":
-        ref = Interleave(dim=1).convert({"x": ref}, ["x"], ["y"])["y"]
-        ours = nv.deinterleave_gate_up(ours)
+        ref, ref_stored = (Interleave(dim=1).convert({"x": t}, ["x"], ["y"])["y"] for t in (ref, ref_stored))
+        ours, old = nv.deinterleave_gate_up(ours), nv.deinterleave_gate_up(old)
     diff = (ours.float() - ref.float()).abs()
     codes = nv.unpack(packed)
     return {
         "hf_name": "gate_up_proj" if which == "w13" else "down_proj",
         "packed_shape": list(packed.shape), "decoded_shape": list(ours.shape), "dtype": str(ours.dtype),
+        "decode": nv.DEFAULT_DECODE,
         "bit_identical_bf16": bool(torch.equal(ours.view(torch.int16), ref.view(torch.int16))),
+        "fp32_scales_vs_op_on_stored_bit_identical_bf16": bool(torch.equal(old.view(torch.int16), ref_stored.view(torch.int16))),
         "max_abs_difference": float(diff.max()), "nan_count": int(torch.isnan(ours).sum()),
         "decoded_abs_max": float(ours.float().abs().max()),
         "outer_scale_denominator": float(denominator.reshape(-1)[0]),

@@ -54,7 +54,7 @@ def oracle(source, pattern, layer, which):
     return int(changed.sum()), experts
 
 
-def audit_pattern(source, pattern, *, z_threshold=5.0):
+def audit_pattern(source, pattern, *, z_threshold=5.0, decode=None):
     """Raise on any failure; return the checks."""
     checks = {}
     layers = pattern["layers"]
@@ -73,10 +73,10 @@ def audit_pattern(source, pattern, *, z_threshold=5.0):
         for which in ik.TENSORS:
             require(torch.equal(ik.faulty_packed(source, zero, layer, which), source.packed(layer, which)), "Zero pattern changed bytes")
             scale, amax, denominator = source.scales(layer, which)
-            clean = nv.decode_packed(source.packed(layer, which), scale, amax, denominator)
-            faulty = nv.decode_packed(ik.faulty_packed(source, zero, layer, which), scale, amax, denominator)
+            clean = nv.decode_packed(source.packed(layer, which), scale, amax, denominator, decode=decode)
+            faulty = nv.decode_packed(ik.faulty_packed(source, zero, layer, which), scale, amax, denominator, decode=decode)
             require(torch.equal(clean.view(torch.int16), faulty.view(torch.int16)), "Zero pattern changed decoded weights")
-    checks["zero_fault_identity"] = {"passed": True, "packed_and_decoded_bf16_identical": True}
+    checks["zero_fault_identity"] = {"passed": True, "packed_and_decoded_bf16_identical": True, "decode": nv.check_decode(decode)}
 
     oracle_faults = 0
     for layer in layers:

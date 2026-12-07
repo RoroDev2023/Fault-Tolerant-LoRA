@@ -5395,15 +5395,47 @@ for the arrays. Outputs are under `$RESULTS_DIR/inkling2/{setup,load_check,clean
 - **CPU partition** for 03a (`CPU_PARTITION`), and whether its nodes are as fast per core as the
   M3 Pro the timings come from.
 
-## Step 15c-fix: diagnose the 01 load-check failure; pin the hub kernels
+## Step 15c-fix: diagnose the 01 load-check failure; pin the hub kernels; match transformers' decode
 
 **Status.** The first HPC load check (`hpc/01_load_check.sbatch`, job 25883601, one H100, commit 019e2c6)
 **failed**: logits over 20 prompts max |diff| 2.37465 (bf16 bound 0.2206), argmax 20/20, expert tensors
 bit-identical: False (`layer00.w13`, `layer00.w2`, `layer01.w13`, `layer01.w2`, `layer02.w13`, ...), peak GPU
 54.66 GB; transformers printed "Unknown quantization type, got modelopt ... we will skip the quantization".
 In Part 2 our codec was bit-identical to `Inkling2LoopDequantizeExperts` called directly on layer 0, so the real
-`from_pretrained` path differs from that direct call. **The decoder is not changed in this step**; the cause is
-not known until `01b` has run on the real checkpoint.
+`from_pretrained` path differs from that direct call.
+
+**Diagnostic result** (`hpc/01b_decode_diag.sbatch`, job 25885846, real checkpoint, one H100):
+- transformers 5.26.0's loader casts every expert source tensor (U8 codes, F8_E4M3 block scales, F32 amax,
+  F32 outer-scale denominator) to bf16 **before** `Inkling2LoopDequantizeExperts`; the op then computes in
+  float32 (`core_model_loading.py` 804-815);
+- variants `sources_cast_to_param_dtype` and `amax_cast_to_param_dtype_only` are bit-identical to the runtime
+  tensors of layers 0, 1 and 19, w13 and w2 (0 differing elements); our decode at that time
+  (fp32 amax / denominator) differed in 21-23% of elements, by at most 1 bf16 ULP;
+- logits on the 20 prompts: closest variant max |diff| 0, our decode at that time 2.37; argmax 20/20 for both;
+- peak GPU memory 59.44 GB in the diagnostic job.
+
+**Decision: match transformers.** The default NVFP4 decode (`fault_lora.memory.nvfp4_codes`,
+`DEFAULT_DECODE = "sources_cast_to_param_dtype"`) now does what `from_pretrained` does: round the block scale,
+amax and denominator to the param dtype (bf16) first, then the op's float32 math
+`(E2M1 * block_scale) * (amax / den)`, then one cast to bf16. It is used by `write_expert_weights`,
+`faulty_decoded`, the load check, the 03a audit, 03b and the deprecated 03, by default. The old decode
+(`fp32_scales`: fp32 amax / denominator) is kept only behind an explicit `--decode fp32_scales` (or
+`decode="fp32_scales"` in code). The codes are uint8 values that survive the bf16 cast exactly, and fp8 e4m3
+scales are exact in bf16, so in practice only amax and the denominator round.
+
+- Fault injection is unchanged: faults act on the 4-bit codes (`faulty_packed`, no decode input), before
+  decoding; the decode variant only sets how (faulty) codes become bf16 weights. Pattern generation, seeds,
+  checksums and the 9-check audit logic are untouched. The fault-change statistics use the scales as the
+  decode uses them.
+- Every run record has `expert_decode` (variant, whether it is the default, description); the load check, the
+  03a pattern records (`record.json`), the 03b results and the 03 results have it too. 03b refuses, before the
+  GPU, a `--decode` different from the one in its 03a record.
+- `scripts/verify_inkling2_codec.py` (Part 2's check) now reports both: on the real layer-0 slice (run here on
+  CPU) the default decode is bit-identical to the op on bf16-cast sources, and `fp32_scales` to the op on the
+  stored tensors, for w13 and w2.
+- **Note for the paper:** the expert weights are decoded as transformers 5.26.0 loads Inkling 2 Mini: the
+  per-expert amax and the outer-scale denominator (and the fp8 block scales, which are exact) are rounded to
+  bf16 before dequantization. Both fault-free and faulty weights use this decode.
 
 ### Task 1: decode diagnostic (`hpc/01b_decode_diag.sbatch`, not run here)
 
@@ -5493,8 +5525,17 @@ The first `00b` run (job 25885316) failed in `require_kernels`: the check assume
   a dependency at another revision and an unpinned requested kernel each fail with their message; the installed
   transformers requests activation v2 and mamba-ssm v7; `run_record` fails for jobs, records for setup, and
   carries repo, revision and build per kernel.
-- Results: `tests/test_inkling2*.py` 81 passed in `.venv-inkling` (shellcheck 0.11.0 on PATH, so the
-  shellcheck test ran); main `.venv` 259 tests OK, 35 skipped (the Inkling tests that need transformers). Hash-pinned files and the main `.venv` unchanged.
+- `tests/test_inkling2_decode_default.py`: on the tiny NVFP4 checkpoint, the default `write_expert_weights`
+  is bit-identical to transformers' `from_pretrained` for all 6 layers × w13/w2; `decode="fp32_scales"`
+  reproduces the old arithmetic (written out independently) and differs from `from_pretrained`; for both
+  decodes the faulty weight is the decode of the faulty codes and decoded values change only where a code
+  changed; the `load-check` stage on the tiny checkpoint passes with logits max |diff| 0 by default and fails
+  its bit-identical gate with `--decode fp32_scales`. `tests/test_nvfp4_codes.py`: default = op on bf16-cast
+  sources, `fp32_scales` = op on stored sources. Stage smoke test: 03a records and 03b results name the decode;
+  03b refuses a different `--decode` before the GPU.
+- Results: `tests/test_inkling2*.py` + `tests/test_nvfp4_codes.py` 91 passed in `.venv-inkling` (shellcheck
+  0.11.0 on PATH, so the shellcheck test ran); main `.venv` 264 tests OK, 38 skipped (the Inkling tests that need
+  transformers). Hash-pinned files and the main `.venv` unchanged.
 
 ### Commands (on the cluster, after `git pull` on `inkling2-mini`)
 
@@ -5505,6 +5546,15 @@ tail -n 8 "$RESULTS_DIR"/logs/ink2-00b-kernels-<jobid>.out          # must end w
 hpc/submit.sh hpc/01b_decode_diag.sbatch
 tail -n 60 "$RESULTS_DIR"/logs/ink2-01b-diag-<jobid>.out            # summary, ends with DIAG DONE
 # copy back: $RESULTS_DIR/inkling2/diag/decode_diag.json and $RESULTS_DIR/inkling2/setup/kernels.json
+```
+
+Rerun the load check with the new default decode; it must end with `LOAD CHECK PASSED` and logits max |diff| 0
+(its gate still requires every expert tensor of layers 0-19 to be bit-identical):
+
+```bash
+cd /scratch/$USER/lora-fault-tolerance && git pull && source hpc/cluster.env
+hpc/submit.sh hpc/01_load_check.sbatch
+tail -n 6 "$RESULTS_DIR"/logs/ink2-01-load-<jobid>.out              # Decode variant: sources_cast_to_param_dtype ... LOAD CHECK PASSED
 ```
 
 If `00b` cannot reach the Hub from a GPU node, it fails at the download; then the kernels must be prefetched
