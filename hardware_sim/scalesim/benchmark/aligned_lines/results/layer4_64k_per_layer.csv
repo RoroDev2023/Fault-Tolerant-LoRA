@@ -1,0 +1,3 @@
+mode,sram_kb,layer,weights,total_cycles,stall_cycles,compute_cycles,dram_filter_reads,weight_loads
+rounded,64,layer4.0.conv2,2359296,1733877,1619254,114623,276077600,117.02
+aligned,64,layer4.0.conv2,2359296,114623,0,114623,2361600,1.0

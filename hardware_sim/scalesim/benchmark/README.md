@@ -9,6 +9,10 @@ come from SCALE-Sim reading the same weights from DRAM many times when a
 layer's weights do not fit in the 64 KB filter SRAM. With the weights read
 once, the slowest layer drops from 1,141,106 cycles to 56,303.
 
+**Update (7 Dec):** the repeated reads come from a rounding error in SCALE-Sim's
+buffer bookkeeping. Removing it brings ResNet-18 on a 64×64 array to zero
+stalls even with 64 KiB buffers. See [`aligned_lines/README.md`](aligned_lines/README.md).
+
 ## Files
 
 | File | Purpose |

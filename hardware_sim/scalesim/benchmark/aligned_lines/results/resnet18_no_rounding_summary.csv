@@ -1,0 +1,3 @@
+mode,sram_kb,layers,total_cycles,stall_cycles,dram_filter_reads,compute_cycles,stall_share,weight_loads,seconds
+aligned,64,21,602581,0,11399360,602581,0.0,1.02,48.2
+aligned,128,21,602581,0,11448800,602581,0.0,1.02,48.6

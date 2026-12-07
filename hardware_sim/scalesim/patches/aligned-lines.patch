@@ -1,0 +1,27 @@
+diff --git a/scalesim/memory/read_buffer.py b/scalesim/memory/read_buffer.py
+index 2abfa55..ffff3ec 100644
+--- a/scalesim/memory/read_buffer.py
++++ b/scalesim/memory/read_buffer.py
+@@ -3,6 +3,7 @@ Double buffer read memory implementation
+ """
+ # TODO: Verification Pending
+ import math
++import os
+ import numpy as np
+ from tqdm import tqdm
+ 
+@@ -178,7 +179,13 @@ class read_buffer:
+         elems_per_set = math.ceil(self.total_size_elems / 100)
+         if self.enable_layout_evaluation:
+             elems_per_set = self.req_gen_bandwidth
+-        
++        if os.environ.get("SCALESIM_ALIGNED_LINES", "0") == "1":
++            # Remove the rounding: use the largest line size (no bigger than the default)
++            # that divides both buffer halves exactly, so the active window covers exactly
++            # active_buf_size elements instead of a rounded-up whole number of lines.
++            whole = math.gcd(self.active_buf_size, self.prefetch_buf_size)
++            elems_per_set = next(d for d in range(elems_per_set, 0, -1) if whole % d == 0)
++
+         prefetch_rows = self.fetch_matrix.shape[0]
+         prefetch_cols = self.fetch_matrix.shape[1]
+ 
