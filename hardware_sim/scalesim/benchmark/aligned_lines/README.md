@@ -44,10 +44,12 @@ behaves exactly as upstream.
 
 ## Results
 
-Full network. The "original" rows are Arya's runs at the same revision and
-config ([`arya_original_64k_per_layer.csv`](arya_original_64k_per_layer.csv),
-[`arya_original_128k_per_layer.csv`](arya_original_128k_per_layer.csv)). Our own
-rerun of original SCALE-Sim on layer4.0.conv2 reproduces her numbers exactly.
+Full network. Our reruns of original SCALE-Sim reproduce Arya's runs at the
+same revision and config exactly, layer by layer, at both sizes
+([`results/resnet18_original_64k_per_layer.csv`](results/resnet18_original_64k_per_layer.csv),
+[`results/resnet18_original_128k_per_layer.csv`](results/resnet18_original_128k_per_layer.csv);
+hers: [`arya_original_64k_per_layer.csv`](arya_original_64k_per_layer.csv),
+[`arya_original_128k_per_layer.csv`](arya_original_128k_per_layer.csv)).
 
 | Buffers | SCALE-Sim | Total cycles | Stall cycles | Compute cycles |
 |:--|:--|--:|--:|--:|
@@ -95,9 +97,9 @@ Per-layer results with the rounding removed:
   of 4,096. A request for data just behind the buffer would still cause a full
   lap, for example with fold sizes that don't divide the chunk, or in the
   input- and output-stationary dataflows, which this test does not cover.
-- **Not yet rerun:** original SCALE-Sim on the full network on our machines (in
-  progress, to confirm Arya's full-network numbers the way layer4.0.conv2
-  already is), other array sizes, and the LoRA GEMMs.
+- **Not yet rerun:** other array sizes and the LoRA GEMMs. Original SCALE-Sim
+  on the full network took 41 min (64 KiB) and 10 min (128 KiB) on a Linux
+  workstation; with the rounding removed, 48 s each.
 
 ## Reproduce
 

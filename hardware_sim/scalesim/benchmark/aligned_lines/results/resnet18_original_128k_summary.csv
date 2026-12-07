@@ -1,0 +1,2 @@
+mode,sram_kb,layers,total_cycles,stall_cycles,dram_filter_reads,compute_cycles,stall_share,weight_loads,seconds
+rounded,128,21,3426191,2823610,531591200,602581,0.8241,47.58,581.2
