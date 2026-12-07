@@ -2,7 +2,7 @@
 
 **Fault-tolerant LoRA · Preliminary performance characterization**
 
-Can a custom MLC-backed systolic accelerator execute fault-recovery LoRA efficiently enough to justify its development for edge inference? This study compares native SCALE-Sim GEMM schedules against actual NVIDIA A100 forward passes, and isolates the effects of SRAM capacity, adapter computation and weight representation size.
+This study compares native SCALE-Sim GEMM schedules against actual NVIDIA A100 forward passes, and isolates the effects of SRAM capacity, adapter computation and weight representation size.
 
 > **Status:** Synthetic-weight pilot; trained-checkpoint benchmarking and the MLC memory/decoder architecture are pending. The results do not yet establish an end-to-end accelerator speedup.
 
@@ -140,12 +140,6 @@ Analytical storage counts Conv/Linear weights, using FP32 dense weights, one uin
 | Simulator memory-model investigation | [upstream_characterization/](../../scalesim/experiments/upstream_characterization/) |
 
 The raw CUDA profile archive is retained outside Git; its checksum is saved with the forward-profile artifacts. The historical 64 KiB run has less complete provenance than the 128 KiB run. Recreate the README figures from the committed CSVs (standard-library Python only):
-
-```bash
-python3 hardware_sim/experiments/resnet18_performance/build_performance_figures.py
-```
-
-No simulator or GPU runs are required to rebuild the figures.
 
 ## 8. Open architectural decisions
 
