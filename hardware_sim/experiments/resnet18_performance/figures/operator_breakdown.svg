@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 395" width="1000" height="395" role="img">
+<title>A100 operator-level profiling</title>
+<rect x="0" y="0" width="1000" height="395" rx="12" fill="#ffffff"/>
+<text x="34" y="42" font-family="Arial,Helvetica,sans-serif" font-size="25" font-weight="700" fill="#172b43" text-anchor="start">A100 operator-level profiling</text>
+<text x="34" y="70" font-family="Arial,Helvetica,sans-serif" font-size="15" font-weight="400" fill="#52677e" text-anchor="start">19 steady-state profiled forwards per scenario · summed CUDA kernel durations</text>
+<line x1="240.0" y1="100" x2="240.0" y2="270" stroke="#e3e9f0"/>
+<text x="240.0" y="292" font-family="Arial,Helvetica,sans-serif" font-size="13" font-weight="400" fill="#52677e" text-anchor="middle">0 ms</text>
+<line x1="370.4347826086956" y1="100" x2="370.4347826086956" y2="270" stroke="#e3e9f0"/>
+<text x="370.4347826086956" y="292" font-family="Arial,Helvetica,sans-serif" font-size="13" font-weight="400" fill="#52677e" text-anchor="middle">0.5 ms</text>
+<line x1="500.8695652173913" y1="100" x2="500.8695652173913" y2="270" stroke="#e3e9f0"/>
+<text x="500.8695652173913" y="292" font-family="Arial,Helvetica,sans-serif" font-size="13" font-weight="400" fill="#52677e" text-anchor="middle">1 ms</text>
+<line x1="631.304347826087" y1="100" x2="631.304347826087" y2="270" stroke="#e3e9f0"/>
+<text x="631.304347826087" y="292" font-family="Arial,Helvetica,sans-serif" font-size="13" font-weight="400" fill="#52677e" text-anchor="middle">1.5 ms</text>
+<line x1="761.7391304347826" y1="100" x2="761.7391304347826" y2="270" stroke="#e3e9f0"/>
+<text x="761.7391304347826" y="292" font-family="Arial,Helvetica,sans-serif" font-size="13" font-weight="400" fill="#52677e" text-anchor="middle">2 ms</text>
+<text x="34" y="134" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="700" fill="#172b43" text-anchor="start">Original</text>
+<rect x="240" y="112" width="339.9615926773455" height="32" rx="0" fill="#087f8c"/>
+<rect x="579.9615926773455" y="112" width="37.2619771167048" height="32" rx="0" fill="#8a9bb0"/>
+<text x="627.2235697940503" y="126" font-family="Arial,Helvetica,sans-serif" font-size="14" font-weight="700" fill="#172b43" text-anchor="start">1.446 ms</text>
+<text x="627.2235697940503" y="142" font-family="Arial,Helvetica,sans-serif" font-size="13" font-weight="400" fill="#52677e" text-anchor="start">82 kernels</text>
+<text x="34" y="188" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="700" fill="#172b43" text-anchor="start">Clustered</text>
+<rect x="240" y="166" width="312.4050343249428" height="32" rx="0" fill="#087f8c"/>
+<rect x="552.4050343249428" y="166" width="33.81049427917619" height="32" rx="0" fill="#8a9bb0"/>
+<text x="596.215528604119" y="180" font-family="Arial,Helvetica,sans-serif" font-size="14" font-weight="700" fill="#172b43" text-anchor="start">1.327 ms</text>
+<text x="596.215528604119" y="196" font-family="Arial,Helvetica,sans-serif" font-size="13" font-weight="400" fill="#52677e" text-anchor="start">82 kernels</text>
+<text x="34" y="242" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="700" fill="#172b43" text-anchor="start">Clustered + LoRA</text>
+<rect x="240" y="220" width="478.45290617848974" height="32" rx="0" fill="#087f8c"/>
+<rect x="718.4529061784897" y="220" width="57.06495652173915" height="32" rx="0" fill="#8a9bb0"/>
+<text x="785.5178627002289" y="234" font-family="Arial,Helvetica,sans-serif" font-size="14" font-weight="700" fill="#172b43" text-anchor="start">2.053 ms</text>
+<text x="785.5178627002289" y="250" font-family="Arial,Helvetica,sans-serif" font-size="13" font-weight="400" fill="#52677e" text-anchor="start">206 kernels</text>
+<rect x="34" y="322" width="13" height="13" rx="2" fill="#087f8c"/>
+<text x="55" y="334" font-family="Arial,Helvetica,sans-serif" font-size="14" font-weight="400" fill="#52677e" text-anchor="start">Conv / Linear kernels</text>
+<rect x="240.70000000000002" y="322" width="13" height="13" rx="2" fill="#8a9bb0"/>
+<text x="261.70000000000005" y="334" font-family="Arial,Helvetica,sans-serif" font-size="14" font-weight="400" fill="#52677e" text-anchor="start">Other kernels</text>
+<text x="34" y="361" font-family="Arial,Helvetica,sans-serif" font-size="14" font-weight="400" fill="#52677e" text-anchor="start">About 90% of summed kernel duration is attributed to convolution and linear operators.</text>
+<text x="34" y="381" font-family="Arial,Helvetica,sans-serif" font-size="14" font-weight="400" fill="#52677e" text-anchor="start">Profiling perturbs timing; kernel durations are not complete inference latency.</text>
+</svg>

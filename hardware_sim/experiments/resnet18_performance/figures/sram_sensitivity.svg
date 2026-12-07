@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 350" width="1000" height="350" role="img">
+<title>SRAM sensitivity: original model</title>
+<rect x="0" y="0" width="1000" height="350" rx="12" fill="#ffffff"/>
+<text x="34" y="42" font-family="Arial,Helvetica,sans-serif" font-size="25" font-weight="700" fill="#172b43" text-anchor="start">SRAM sensitivity: original model</text>
+<text x="34" y="70" font-family="Arial,Helvetica,sans-serif" font-size="15" font-weight="400" fill="#52677e" text-anchor="start">64 × 64 WS · USER BW160 · configured capacity per operand</text>
+<line x1="195.0" y1="100" x2="195.0" y2="240" stroke="#e3e9f0"/>
+<text x="195.0" y="262" font-family="Arial,Helvetica,sans-serif" font-size="13" font-weight="400" fill="#52677e" text-anchor="middle">0M</text>
+<line x1="308.3333333333333" y1="100" x2="308.3333333333333" y2="240" stroke="#e3e9f0"/>
+<text x="308.3333333333333" y="262" font-family="Arial,Helvetica,sans-serif" font-size="13" font-weight="400" fill="#52677e" text-anchor="middle">1M</text>
+<line x1="421.66666666666663" y1="100" x2="421.66666666666663" y2="240" stroke="#e3e9f0"/>
+<text x="421.66666666666663" y="262" font-family="Arial,Helvetica,sans-serif" font-size="13" font-weight="400" fill="#52677e" text-anchor="middle">2M</text>
+<line x1="535.0" y1="100" x2="535.0" y2="240" stroke="#e3e9f0"/>
+<text x="535.0" y="262" font-family="Arial,Helvetica,sans-serif" font-size="13" font-weight="400" fill="#52677e" text-anchor="middle">3M</text>
+<line x1="648.3333333333333" y1="100" x2="648.3333333333333" y2="240" stroke="#e3e9f0"/>
+<text x="648.3333333333333" y="262" font-family="Arial,Helvetica,sans-serif" font-size="13" font-weight="400" fill="#52677e" text-anchor="middle">4M</text>
+<line x1="761.6666666666666" y1="100" x2="761.6666666666666" y2="240" stroke="#e3e9f0"/>
+<text x="761.6666666666666" y="262" font-family="Arial,Helvetica,sans-serif" font-size="13" font-weight="400" fill="#52677e" text-anchor="middle">5M</text>
+<line x1="875.0" y1="100" x2="875.0" y2="240" stroke="#e3e9f0"/>
+<text x="875.0" y="262" font-family="Arial,Helvetica,sans-serif" font-size="13" font-weight="400" fill="#52677e" text-anchor="middle">6M</text>
+<text x="34" y="140" font-family="Arial,Helvetica,sans-serif" font-size="17" font-weight="700" fill="#172b43" text-anchor="start">64 KiB</text>
+<rect x="195" y="116" width="68.29251333333333" height="36" rx="0" fill="#087f8c"/>
+<rect x="263.2925133333333" y="116" width="602.36406" height="36" rx="0" fill="#c46b36"/>
+<text x="875.6565733333333" y="140" font-family="Arial,Helvetica,sans-serif" font-size="15" font-weight="700" fill="#172b43" text-anchor="start">5.918M</text>
+<text x="855.6565733333333" y="140" font-family="Arial,Helvetica,sans-serif" font-size="14" font-weight="700" fill="#ffffff" text-anchor="end">89.8% stalls</text>
+<text x="34" y="217" font-family="Arial,Helvetica,sans-serif" font-size="17" font-weight="700" fill="#172b43" text-anchor="start">128 KiB</text>
+<rect x="195" y="193" width="68.29251333333333" height="36" rx="0" fill="#087f8c"/>
+<rect x="263.2925133333333" y="193" width="320.0091333333333" height="36" rx="0" fill="#c46b36"/>
+<text x="593.3016466666666" y="217" font-family="Arial,Helvetica,sans-serif" font-size="15" font-weight="700" fill="#172b43" text-anchor="start">3.426M</text>
+<text x="573.3016466666666" y="217" font-family="Arial,Helvetica,sans-serif" font-size="14" font-weight="700" fill="#ffffff" text-anchor="end">82.4% stalls</text>
+<rect x="34" y="289" width="13" height="13" rx="2" fill="#087f8c"/>
+<text x="55" y="301" font-family="Arial,Helvetica,sans-serif" font-size="14" font-weight="400" fill="#52677e" text-anchor="start">Nonstall cycles: 602,581 in both</text>
+<rect x="325.4" y="289" width="13" height="13" rx="2" fill="#c46b36"/>
+<text x="346.4" y="301" font-family="Arial,Helvetica,sans-serif" font-size="14" font-weight="400" fill="#52677e" text-anchor="start">Stall cycles</text>
+<text x="34" y="329" font-family="Arial,Helvetica,sans-serif" font-size="14" font-weight="400" fill="#52677e" text-anchor="start">Doubling SRAM reduced baseline cycles by 42.1%; LoRA added 159,361 cycles at both capacities.</text>
+</svg>
