@@ -209,7 +209,11 @@ class ShellTests(unittest.TestCase):
         expected = {"01_load_check.sbatch": ("8", "128G", "01:00:00"), "02_clean.sbatch": ("8", "128G", "02:00:00"),
                     "03_faults.sbatch": ("8", "128G", "04:00:00"), "03a_patterns.sbatch": ("8", "64G", "03:00:00"),
                     "03b_eval.sbatch": ("8", "128G", "02:00:00"), "01b_decode_diag.sbatch": ("8", "64G", "00:30:00"),
-                    "00b_prefetch_kernels.sbatch": ("4", "16G", "00:30:00")}
+                    "00b_prefetch_kernels.sbatch": ("4", "16G", "00:30:00"),
+                    # Step 15d
+                    "03c_reach.sbatch": ("8", "128G", "01:30:00"), "03d_weight_stats.sbatch": ("8", "96G", "02:00:00"),
+                    "05a_control_patterns.sbatch": ("8", "64G", "06:00:00"), "05_controls.sbatch": ("8", "128G", "02:00:00"),
+                    "06_ppl.sbatch": ("8", "128G", "01:30:00")}
         found = {}
         for path in ROOT.glob("hpc/*.sbatch"):
             text = path.read_text()
@@ -217,7 +221,7 @@ class ShellTests(unittest.TestCase):
             found[path.name] = tuple(re.search(rf"^#SBATCH --{key}=(\S+)$", text, re.M).group(1) for key in ("cpus-per-task", "mem", "time"))
         self.assertEqual(found, expected)
         cpu_only = {p.name for p in ROOT.glob("hpc/*.sbatch") if re.search(r"^# hpc-resources: cpu-only", p.read_text(), re.M)}
-        self.assertEqual(cpu_only, {"03a_patterns.sbatch"})
+        self.assertEqual(cpu_only, {"03a_patterns.sbatch", "03d_weight_stats.sbatch", "05a_control_patterns.sbatch"})
         self.assertIn("DEPRECATED", (ROOT / "hpc" / "03_faults.sbatch").read_text())
         diag = (ROOT / "hpc" / "01b_decode_diag.sbatch").read_text()
         self.assertIn("export HF_HUB_OFFLINE=1 HF_DATASETS_OFFLINE=1", diag)              # offline, like the other jobs

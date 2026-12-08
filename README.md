@@ -5560,6 +5560,167 @@ tail -n 6 "$RESULTS_DIR"/logs/ink2-01-load-<jobid>.out              # Decode var
 If `00b` cannot reach the Hub from a GPU node, it fails at the download; then the kernels must be prefetched
 from a node that has both, or the GPU partition's internet access must be confirmed.
 
+## Step 15d: do the faults reach the evaluated Inkling 2 Mini? Positive controls and sensitive damage measures (code only)
+
+**Why.** The 55-task 03a+03b sweep (HPC, commit `d7df67b`) reported no SST-2 accuracy loss at any setting. As
+reported from `RESULTS_DIR/inkling2/summary/` (not in this checkout): clean 95.30 / 96.54% (val-872 / test-1820),
+and every adjacent p = 0.0009–0.20 and CTT read-noise 0–1.76 µA setting within about 0.3 pp of clean (SD 0.1–0.4 pp
+over 5 patterns). The pattern statistics are real: at p = 0.2, about 4.08e9 faults in 20.38e9 cells. Before reading
+this as fault tolerance, Step 15d adds proof that the faults reach the evaluated model, positive controls, and damage
+measures more sensitive than accuracy. **Nothing here was run on the real model.** Everything was checked on the
+tiny model on CPU.
+
+**Unchanged:**
+- hash-pinned files: all 100 files recorded by run records still match;
+- the main `.venv`, which still equals the lockfile. The main suite passes under `unittest`: 274 tests, 46 skipped.
+
+### Task 1: "faults reached the model" check (`src/fault_lora/evaluation/inkling2_reach.py`)
+
+Every job that builds faulty weights runs this check before it evaluates: 03b (`eval-task`, permanently) and the new
+03c, 05 and 06. The deprecated single job 03 (`fault-task`) does not.
+
+- **Expected count.** While the faulty weights are built, the `ExpectedChanges` hook sees every regenerated,
+  checksum-verified fault. It computes the decoded value before and after, as
+  (E2M1[level] × block scale) × (amax / denominator) in float32, cast to the live parameter dtype (bf16), exactly
+  as `nvfp4_codes.decode_codes` does. It counts the faults whose two bf16 values differ. Not counted:
+  - −0/+0 flips;
+  - faults whose values round to the same bf16 number.
+
+  `value_changes_lost_in_cast` records the second group.
+- **Measured count.** The clean codes are decoded again on CPU, independent of the model. That decode is compared, by
+  value (so −0 = +0), with the **live** `gate_up_proj` / `down_proj` of layers 0–19 of the model object that is then
+  evaluated. Per tensor it records:
+  - differing elements, which must equal the expected count, tensor by tensor (`all_tensors_match`, mismatches listed);
+  - the qualified parameter name (proof of which tensor was read);
+  - mean |w|, RMS, ‖W_faulty − W_clean‖, ‖W_clean‖ and the relative Frobenius error;
+  - mean |change| per fault, and that over mean |w| (all in bf16 units, i.e. after the cast).
+- **Logits.** Before the build, the same model object runs 5 fixed prompts (the first 5 sentences of
+  sst2-validation-872 in the chosen prompt format, one at a time, no padding). It runs them again after the build.
+  The check records max |logit diff| over the full vocabulary, per prompt and overall, and whether the argmax changed.
+- **Failure rule.** The job exits with an error, and does not evaluate, when value-changing faults exist but
+  0 elements differ. **One rule added beyond the request:** it also fails when elements differ but the logits are
+  bit-for-bit unchanged. That is exactly what the tiny-model fixture showed (below).
+- **Where the record goes.** 03b writes it to `result.json` under `"reach"`; on failure it writes
+  `reach_failed.json`. 03c writes `faults/<task>/reach.json`, with `"passed": false` on failure.
+
+**Measured on the tiny model (CPU).** The test fixture's synthetic NVFP4 codes used the real outer denominator
+(2688). Its decoded expert weights are then about 2.4e-5 in mean |w|. A p = 0.2 pattern changed the live weights
+(element counts matched) but **no logit changed** (max |diff| 0.0): the expert contribution vanished in float32
+rounding against the residual stream. With denominator 1 (mean |w| 0.064) the same pattern moved the logits by
+0.24. The weight check alone cannot tell these cases apart, so the logits rule exists. Task 3 measures the real
+model's weight scale. The fixture now takes `outer_denominator` (`tests/test_inkling2_sst2_lora.py`), and the Step 15c
+smoke tests use 1.0.
+
+### Task 2: positive controls (`inkling2_controls.py`, `hpc/05a_control_patterns.sbatch`, `hpc/05_controls.sbatch`)
+
+All controls use seed 0 and layers 0–19, one H100 each. Each records:
+- the Task 1 check;
+- both SST-2 accuracies, with per-example margins (`margins_*.json`) and the margin comparison with clean;
+- the relative Frobenius error and mean |w| (Task 3);
+- perplexity and hidden-state cosine come from 06.
+
+| index | control | how |
+|---:|---|---|
+| 0 | adjacent p = 0.5, region all | 03a-style generation + 9-check audit + layer checksums in 05a (`patterns/adjacent-p0.5-all-seed0/`); verified like 03b |
+| 1 | adjacent p = 1.0 (every cell) | same (`patterns/adjacent-p1-all-seed0/`) |
+| 2 | random codes | every code replaced by a uniform 4-bit code; record (layer, tensor, expert) has its own generator, seed `sha256('fault_lora.inkling2.control.random_codes.v1|0|<record name>')` |
+| 3 | zero codes | every code set to code 0 (+0); every expert weight of layers 0–19 decodes to +0 |
+
+Controls 2 and 3 are deterministic transforms of the packed codes; scales are untouched. `controls/<name>/transform.json`
+records, per (layer, tensor):
+- the SHA-256 of the transformed packed bytes, and of the source bytes;
+- changed codes and the code histogram;
+- the expected value changes after the cast;
+- a digest over all of these.
+
+### Task 3: weight-scale context (`hpc/03d_weight_stats.sbatch`, CPU only, no GPU time)
+
+`weight-stats` decodes the clean experts (bf16) and the 03a patterns adjacent p = 0.01 / 0.05 / 0.2 seed 0, from
+regenerated, checksum-verified transitions. Per layer 0–19 and overall it reports:
+- mean |w| and RMS;
+- relative Frobenius error ‖W_faulty − W_clean‖ / ‖W_clean‖;
+- mean |change| per fault ÷ mean |w|.
+
+The same quantities are also measured from the live parameters in every GPU job's `reach` record, so the two can be
+cross-checked.
+
+### Task 4: sensitive damage measures
+
+- **a. Margins** (`inkling2_damage.py`, standard library). 03b has saved per-example margins since Step 15c
+  (`faults/<task>/margins_<set>.json`, the same writer as clean), so **no 03b rerun is needed for margins**.
+  `07_collect_controls.py` lists every run whose margins files are missing. Against clean, per test set, it reports:
+  - mean margin shift, and mean |shift|;
+  - mean shift toward the correct label (negative = damage);
+  - flips right→wrong and wrong→right.
+- **b. Perplexity** (`hpc/06_ppl.sbatch`, 7 tasks: clean, adjacent p = 0.05 and 0.2 seed 0, the four controls).
+  - Data: WikiText-2 raw test, `Salesforce/wikitext` at revision `b08601e04326c79dfdd32d625aee71d232d685c3`, file
+    `wikitext-2-raw-v1/test-00000-of-00001.parquet`, SHA-256 `5f1bea06…6d91` (checked on every read).
+  - Text: `"\n\n".join(rows)`, tokenized with the snapshot tokenizer, no special tokens.
+  - Windows: the first 100 non-overlapping windows of 1024 tokens (stride 1024) = 102,400 tokens, 102,300 predicted.
+  - Result: exp(mean NLL). `00c_setup_wikitext.sh` downloads the file on a login node and records the token-window
+    SHA-256, which 06 re-checks.
+- **c. Hidden-state drift** (in 06). Cosine similarity of the last hidden state vs clean on 20 fixed prompts (the
+  first 20 of sst2-validation-872; the Task 1 prompts are the first 5 of these).
+  - "Last hidden state" is the input of `lm_head` at the last prompt token: the text model's `last_hidden_state`
+    after its final norm. A test checks that softcap(lm_head(state)) reproduces the logits bit for bit.
+  - The clean reference comes from the same job, before the build. The clean task compares two clean passes, which
+    gives the noise floor.
+
+**One table** (`hpc/07_collect_controls.py`, standard library). Columns: setting, live elements differing and whether
+that equals the expected count, relative Frobenius error, SST-2 val/test, flips, margin shift, shift toward the label,
+WikiText-2 perplexity, hidden cosine.
+- Grid rows average over the patterns found. Perplexity and cosine are seed 0 only.
+- Output: `summary/controls_table.{md,csv,json}`, plus the Task 3 per-layer table when `weight_stats.json` exists.
+
+### Files
+
+| File | Role |
+|---|---|
+| `src/fault_lora/evaluation/inkling2_reach.py` | Task 1: `ExpectedChanges`, `reach_check`, `require_reached`, `forward_probe`, `compare_probe` |
+| `src/fault_lora/evaluation/inkling2_controls.py` | control grid, `TransformedSource` (random / zero codes), `transform_record`, WikiText-2 + `perplexity`, `weight_stats` |
+| `src/fault_lora/evaluation/inkling2_damage.py` | margins comparison and the controls table (standard library) |
+| `scripts/hpc_inkling2.py` | 03b runs Task 1; new `reach-task`, `control-pattern-task`, `control-task`, `setup-wikitext`, `ppl-task`, `weight-stats` |
+| `hpc/00c_setup_wikitext.sh`, `03c_reach.sbatch`, `03d_weight_stats.sbatch`, `05a_control_patterns.sbatch`, `05_controls.sbatch`, `06_ppl.sbatch`, `07_collect_controls.py` | the new jobs |
+| `tests/test_inkling2_reach.py` | tiny model: check passes on a faulty model and its counts equal an independent decode; **a clean model passed as faulty is caught**; faults written into a copy are caught; unchanged logits are caught; random codes are exactly the recorded uniform codes; zero codes give +0 everywhere and reach the model; CPU smoke run of 03b/03c/03d/05a/05/06/07 |
+| `tests/test_inkling2_damage.py` | flips, shifts, missing-margins listing (main `.venv`) |
+
+The Inkling tests in `.venv-inkling` pass: 95, 1 skipped, including the 10 new ones and the updated job-resources test.
+
+### Commands on the cluster, in order (after `git pull` on `inkling2-mini`)
+
+```bash
+source hpc/cluster.env
+bash hpc/00c_setup_wikitext.sh                                   # login node, internet: WikiText-2 file + token windows
+hpc/submit.sh hpc/03d_weight_stats.sbatch                        # CPU: Task 3 (needs the 03a records)
+hpc/submit.sh hpc/05a_control_patterns.sbatch                    # CPU: p = 0.5 / 1.0 patterns + audit  -> <A>
+hpc/submit.sh hpc/03c_reach.sbatch --array=5,10,20               # GPU: Task 1 on p = 0.01/0.05/0.2 seed 0 first
+hpc/submit.sh hpc/05_controls.sbatch --dependency=afterok:<A>    # GPU: 4 controls
+hpc/submit.sh hpc/06_ppl.sbatch --dependency=afterok:<A>         # GPU: 7 perplexity / drift tasks
+hpc/submit.sh hpc/03c_reach.sbatch                               # GPU: the remaining 52 (finished ones are skipped)
+python hpc/07_collect_controls.py                                # one table
+```
+
+Each job's log prints a `Task 1:` line, e.g. `Task 1: N live expert elements ... differ ... expected N ...`. If a
+job instead exits with `FAULTS DID NOT REACH THE EVALUATED MODEL`, the 03b accuracies measure the clean model.
+
+### Time estimate (not measured on the real model)
+
+These use the Step 15c local timings (rebuild with checksum verification 2.9–4.6 min, clean decode 0.9 min) and its
+**15 min** assumption for model load + both SST-2 sets. `02`/`03b` record the real `load_seconds` and `evaluate_seconds`
+in `result.json`, which can replace the assumption.
+
+| job | tasks | per task | total |
+|---|---:|---|---|
+| 03c reach | 55 (or 3 first) | load + rebuild 3–5 + reach check ~2 + val-872 rescore: ~12–22 min | 11–20 GPU-h (0.6–1.1 for 3) |
+| 05 controls | 4 | 15 + rebuild/transform 3–10 + 2: ~20–30 min | 1.3–2 GPU-h |
+| 06 perplexity | 7 | load + rebuild 0–10 + 102k-token forward + 20 probes: ~12–25 min | 1.4–3 GPU-h |
+| **GPU total** | | | **~14–25 GPU-h** (≈ 3.5–6 if 03c runs only the 3 seed-0 tasks) |
+| 05a patterns (CPU) | 2 | generation + audit; p = 1 selects all 20.4e9 cells (5× the faults of p = 0.2); not timed | ≤ 2 × 6 h limit |
+| 03d weight stats (CPU) | 1 | clean decode + 3 regenerations | < 1 h |
+
+Hard ceilings from the time limits: 03c 82.5, 05 8, 06 10.5 GPU-h.
+
+
 ## Next steps
 
 9. **Remaining ResNet-18 comparisons:** Step 9b covered matched clean and

@@ -73,7 +73,7 @@ class StageSmokeTests(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.tmp)
         layers = tuple(range(6))
         probe = build_tiny_inkling2(seed=0)
-        self.source = tiny_code_source(probe, layers)
+        self.source = tiny_code_source(probe, layers, outer_denominator=1.0)   # Step 15d: faults must move the logits
         self.tokenizer = WordTokenizer()
         self.sets = fake_sets()
         self.corrupt = False

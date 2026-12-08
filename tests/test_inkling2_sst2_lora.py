@@ -27,8 +27,12 @@ def sequences(lengths, seed=3):
     return [torch.randint(10, 250, (n,), generator=g).tolist() for n in lengths]
 
 
-def tiny_code_source(model, layers, seed=0):
-    """Synthetic checkpoint-format NVFP4 tensors shaped like the tiny model's experts."""
+def tiny_code_source(model, layers, seed=0, outer_denominator=2688.0):
+    """Synthetic checkpoint-format NVFP4 tensors shaped like the tiny model's experts.
+
+    With the real outer denominator (2688) the decoded tiny expert weights are ~2e-5, too small to move a logit of the
+    tiny model in float32; Step 15d tests that need faults to change the output pass outer_denominator=1.0 (~0.06).
+    """
     from fault_lora.memory import inkling2_faults as ik
 
     g = torch.Generator().manual_seed(seed)
@@ -40,7 +44,7 @@ def tiny_code_source(model, layers, seed=0):
             tensors[ik.checkpoint_name(layer, which)] = torch.randint(0, 256, (e, rows, cols // 2), generator=g, dtype=torch.uint8)
             tensors[ik.checkpoint_name(layer, which, "_scale")] = (torch.rand(e, rows, cols // 16, generator=g) * 0.02 + 0.01).to(torch.float8_e4m3fn)
             tensors[ik.checkpoint_name(layer, which, "_amax")] = torch.rand(e, generator=g) + 1
-            tensors[ik.checkpoint_name(layer, which, "_outer_scale_denominator")] = torch.tensor([2688.0])
+            tensors[ik.checkpoint_name(layer, which, "_outer_scale_denominator")] = torch.tensor([float(outer_denominator)])
     return ik.CodeSource(tensors)
 
 
