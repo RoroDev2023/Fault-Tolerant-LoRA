@@ -1,0 +1,6 @@
+{
+ "passed": true,
+ "accuracy": 0.9529816513761468,
+ "threshold": 0.8,
+ "set": "sst2-validation-872"
+}

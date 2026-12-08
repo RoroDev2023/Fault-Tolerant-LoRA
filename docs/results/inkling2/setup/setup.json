@@ -1,0 +1,204 @@
+{
+ "snapshot": "$SCRATCH/hf-home/hub/models--thinkingmachines--Inkling-2-Mini/snapshots/fcd43a4241eb71e9f56f5f4d4bb125438cc613d9",
+ "repo": "thinkingmachines/Inkling-2-Mini",
+ "revision": "fcd43a4241eb71e9f56f5f4d4bb125438cc613d9",
+ "skipped": [
+  "mtp.safetensors"
+ ],
+ "model_files": {
+  ".eval_results/Inkling-2-Mini.yaml": {
+   "bytes": 2293,
+   "sha256": "3725c76123aff1cba937e799dfd974dcc0b5cf7c05770a9b7717f49cbbc0e2e7",
+   "hub_lfs_sha256": null
+  },
+  ".gitattributes": {
+   "bytes": 1570,
+   "sha256": "34448b82c17d60fec9b65b1f093c115ddbaadc04beb1b0140b6bfed2e012a930",
+   "hub_lfs_sha256": null
+  },
+  "README.md": {
+   "bytes": 55148,
+   "sha256": "275cf5967a1633d7dfd1d0891fb117999870ec6e7ac4e08cafbd65f022d7c610",
+   "hub_lfs_sha256": null
+  },
+  "chat_template.jinja": {
+   "bytes": 6868,
+   "sha256": "53a9035f3255945704b5857657cfb00c1165090c0641c4f782a0cbf268cc16dc",
+   "hub_lfs_sha256": null
+  },
+  "config.json": {
+   "bytes": 2722,
+   "sha256": "a7a349601f0984c4abf999c480ef775d8567d21f5f84b4e8a3e035b44f288dc2",
+   "hub_lfs_sha256": null
+  },
+  "generation_config.json": {
+   "bytes": 98,
+   "sha256": "a08737c07a65a8fdf69f7cf086576210e5aad4b241437090b26d7b0c4f7905f7",
+   "hub_lfs_sha256": null
+  },
+  "hf_quant_config.json": {
+   "bytes": 67924,
+   "sha256": "7c656207d3ce37879c7be209a036b0dde43bf01f78159bff06880b868ed57143",
+   "hub_lfs_sha256": null
+  },
+  "model-00001-of-00001.safetensors": {
+   "bytes": 19526019168,
+   "sha256": "65e60f51aa1284d4fb022584908c315270334d991828bb774af60584523539d1",
+   "hub_lfs_sha256": "65e60f51aa1284d4fb022584908c315270334d991828bb774af60584523539d1"
+  },
+  "model.safetensors.index.json": {
+   "bytes": 109300,
+   "sha256": "c1631065b7b00787993522dddc66a68b3abee869192977fb3dcb796e63bc5838",
+   "hub_lfs_sha256": null
+  },
+  "processor_config.json": {
+   "bytes": 461,
+   "sha256": "d7350adce18c8be4b607f261c8f0f7eabbf720bb7aaf648a43d4f8372bbacc2d",
+   "hub_lfs_sha256": null
+  },
+  "special_tokens_map.json": {
+   "bytes": 529,
+   "sha256": "c16f44b3594563d82743ddb0417a2be1bfe3e2000dfad2da4b8f32554593e1a0",
+   "hub_lfs_sha256": null
+  },
+  "tiktoken/tokenizer.model": {
+   "bytes": 3386494,
+   "sha256": "f170372dd655728909228220d77cf6b8104a59f38a91262a7d2c4027906ec0d8",
+   "hub_lfs_sha256": "f170372dd655728909228220d77cf6b8104a59f38a91262a7d2c4027906ec0d8"
+  },
+  "tokenizer.json": {
+   "bytes": 26178678,
+   "sha256": "7f332727f9a3f093dd452a39cc978e6757627e5dad1b0673aa4e75174f236dd6",
+   "hub_lfs_sha256": "7f332727f9a3f093dd452a39cc978e6757627e5dad1b0673aa4e75174f236dd6"
+  },
+  "tokenizer_config.json": {
+   "bytes": 13235,
+   "sha256": "bf09342d285139fd37ce10c70878af1d52cb390e9901e10248654293a80ee636",
+   "hub_lfs_sha256": null
+  }
+ },
+ "model_bytes_downloaded_now": 262593,
+ "dataset_bytes_downloaded_now": 4822876,
+ "data_root": "$SCRATCH/lora-fault-tolerance-results/inputs",
+ "set_sizes": {
+  "selection": 5000,
+  "sst2-validation-872": 872,
+  "sst2-original-test-1820": 1820,
+  "prompt-selection-500": 500
+ },
+ "set_sha256": {
+  "selection": "f8dbb73cb39bfb89032cfbd8836d88f37bee2335829470325d7f24aa9b4ad456",
+  "sst2-validation-872": "5cbd743f449b5ed682499f3611361cd7a4d7a9ae3d8204978bd62437edf24678",
+  "sst2-original-test-1820": "c588ca959ec0b6ae1f3c82cc307d325fbf6d5d08e0b170bb1427a7dea1939042",
+  "prompt-selection-500": "248944513b3b670c635a10b872619a82e05ea705f2f0d07a325d3355f7205060"
+ },
+ "lora_train_size": 61845,
+ "run_record": {
+  "stage": "setup",
+  "utc": "2026-12-07T06:30:36+00:00",
+  "host": "<node>",
+  "python": "3.11.18",
+  "platform": "Linux-6.12.0-211.73.1.el10_2.x86_64-x86_64-with-glibc2.39",
+  "git": {
+   "commit": "019e2c6854ccb009fa859202bf5c2ee576093660",
+   "branch": "inkling2-mini",
+   "dirty": []
+  },
+  "packages": {
+   "accelerate": "1.16.0",
+   "annotated-doc": "0.0.7",
+   "annotated-types": "0.8.0",
+   "anyio": "4.16.0",
+   "click": "8.5.1",
+   "cloudpickle": "3.1.3",
+   "cuda-bindings": "13.5.0",
+   "cuda-pathfinder": "1.9.1",
+   "cuda-toolkit": "13.0.3.0",
+   "datasets": "5.2.0",
+   "dill": "0.4.1",
+   "filelock": "4.3.3",
+   "fsspec": "2026.9.0",
+   "h11": "0.16.0",
+   "hf-xet": "1.8.0",
+   "httpcore2": "2.18.0",
+   "httpx2": "2.18.0",
+   "huggingface_hub": "2.6.0",
+   "idna": "3.21",
+   "Jinja2": "3.1.6",
+   "joblib": "1.6.0",
+   "kernels": "0.19.1",
+   "markdown-it-py": "4.3.0",
+   "MarkupSafe": "3.0.4",
+   "mdurl": "0.1.2",
+   "mpmath": "1.3.0",
+   "multiprocess": "0.70.19",
+   "narwhals": "2.30.0",
+   "networkx": "3.6.1",
+   "numpy": "2.4.6",
+   "nvidia-cublas": "13.1.1.3",
+   "nvidia-cuda-cupti": "13.0.85",
+   "nvidia-cuda-nvrtc": "13.0.88",
+   "nvidia-cuda-runtime": "13.0.96",
+   "nvidia-cudnn-cu13": "9.24.0.43",
+   "nvidia-cufft": "12.0.0.61",
+   "nvidia-cufile": "1.15.1.6",
+   "nvidia-curand": "10.4.0.35",
+   "nvidia-cusolver": "12.0.4.66",
+   "nvidia-cusparse": "12.6.3.3",
+   "nvidia-cusparselt-cu13": "0.8.1",
+   "nvidia-nccl-cu13": "2.30.7",
+   "nvidia-nvjitlink": "13.5.37",
+   "nvidia-nvshmem-cu13": "3.4.5",
+   "nvidia-nvtx": "13.0.85",
+   "packaging": "26.4",
+   "pandas": "3.1.2",
+   "peft": "0.22.0",
+   "pillow": "13.0.0",
+   "pip": "26.3",
+   "psutil": "7.2.2",
+   "pyarrow": "26.0.1",
+   "pydantic": "2.14.4",
+   "pydantic_core": "2.50.5",
+   "Pygments": "2.21.0",
+   "python-dateutil": "4.0.0",
+   "PyYAML": "6.0.4",
+   "regex": "2026.12.6",
+   "rich": "15.0.0",
+   "safetensors": "0.8.0",
+   "scikit-learn": "1.9.1",
+   "scipy": "1.17.1",
+   "setuptools": "79.0.1",
+   "shellingham": "1.5.4",
+   "sympy": "1.14.0",
+   "threadpoolctl": "3.8.0",
+   "tokenizers": "0.23.3",
+   "tomlkit": "0.15.3",
+   "torch": "2.14.1",
+   "torchvision": "0.29.1",
+   "tqdm": "4.70.1",
+   "transformers": "5.26.0",
+   "triton": "3.8.0",
+   "truststore": "0.10.5",
+   "typer": "0.29.3",
+   "typing-inspection": "0.4.5",
+   "typing_extensions": "4.16.0",
+   "tzdata": "2026.6",
+   "xxhash": "4.1.0"
+  },
+  "torch": {
+   "version": "2.14.1+cu130",
+   "cuda": "13.0",
+   "cudnn": 92400
+  },
+  "slurm": {
+   "SLURM_JOB_PARTITION": "cs",
+   "SLURM_CPUS_PER_TASK": "8",
+   "SLURM_JOB_ACCOUNT": "<slurm-account>",
+   "SLURM_JOB_ID": "25880634",
+   "SLURM_JOB_NODELIST": "<node>"
+  },
+  "seeds": {},
+  "inputs": {},
+  "gpu": null
+ }
+}

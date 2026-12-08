@@ -1,0 +1,48 @@
+{
+ "prompt_format": "raw",
+ "rule": "higher accuracy on prompt-selection-500; tie -> shorter mean prompt (tokens)",
+ "candidates": {
+  "raw": {
+   "accuracy": 0.934,
+   "num_correct": 467,
+   "num_examples": 500,
+   "ties": 0,
+   "seconds": 9.214937060140073,
+   "prompt_tokens_mean": 123.07,
+   "prompt_tokens_median": 120,
+   "prompt_tokens_max": 160
+  },
+  "chat": {
+   "accuracy": 0.932,
+   "num_correct": 466,
+   "num_examples": 500,
+   "ties": 1,
+   "seconds": 5.102748695760965,
+   "prompt_tokens_mean": 52.07,
+   "prompt_tokens_median": 49,
+   "prompt_tokens_max": 89
+  }
+ },
+ "label_tokens": {
+  "rule": "single token",
+  "tokens": {
+   " negative": [
+    152085
+   ],
+   " positive": [
+    151180
+   ]
+  }
+ },
+ "label_ids": [
+  152085,
+  151180
+ ],
+ "pad_id": 199999,
+ "demonstration_rows": [
+  24783,
+  23095,
+  19600,
+  27751
+ ]
+}

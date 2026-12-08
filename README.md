@@ -4797,6 +4797,48 @@ The full offline suite passes **173 tests**.
 - **Scope:** ResNet-18 only (no TinyBERT), sorted mapping only, and the cell-only condition was
   not trained.
 
+## Inkling 2 Mini: results at a glance
+
+Measured on NYU HPC (one H100 80 GB per GPU job), 2026-12-07 to 2026-12-08. Faults are written only into the NVFP4
+expert codes of layers 0–19 (20,384,317,440 four-bit cells); everything else stays reliable. Every number below
+comes from the job outputs. Tracked copies of the small ones are in [`docs/results/inkling2/`](docs/results/inkling2/).
+
+The copies in `docs/results/inkling2/` are redacted. In their run records:
+- the cluster scratch prefix is replaced by `$SCRATCH`;
+- the Slurm account by `<slurm-account>`;
+- the node hostnames (GPU, CPU and login nodes) by `<node>`.
+
+No measured value was changed. Because of the redaction, these copies no longer hash-match the originals, so a
+SHA-256 recorded inside one run record (for example `setup_json_sha256` in `load_check.json`) refers to the
+unredacted file on the cluster. The unredacted outputs stay in the git-ignored `results/hpc/inkling2/`.
+
+- **Clean model:** SST-2 **95.30%** on sst2-validation-872 and **96.54%** on sst2-original-test-1820, using the raw
+  4-shot prompt. The raw prompt was chosen over the chat format on prompt-selection-500 (93.40% vs 93.20%).
+  WikiText-2 perplexity is **7.449**. See [Step 15c](#step-15c-what-we-did--what-happened).
+- **No-repair sweep, 55 tasks (11 settings × 5 patterns):** no setting lost more than **0.35 pp** in mean accuracy,
+  and the largest SD over 5 patterns was 0.39 pp. That covers adjacent p = 0.09–20%, CTT read noise 0–1.76 µA
+  (realized rates 1.19–12.65%), and p = 5% on the looped or the non-looped layers only. At p = 20%: 95.46 ± 0.35% /
+  96.26 ± 0.31%. See [Step 15c](#step-15c-what-we-did--what-happened).
+- **The faults reach the evaluated model.** At p = 1%, 5% and 20% (seed 0), the number of live bf16 expert elements
+  that differ from the clean decode equals the expected number of value-changing faults exactly, in every one of
+  the 40 tensors. That is 196,815,602, 984,041,003 and 3,936,130,305 elements. The logits move by up to 1.84, 1.60
+  and 3.85. See [Step 15d](#step-15d-what-we-did--what-happened).
+- **Positive controls:**
+  - With every cell faulted (adjacent p = 100%), the model keeps **94.38% / 95.49%**.
+  - Replacing every code with a random 4-bit code, or setting every code to +0, drops it to **50.92% / 49.89%**.
+    Both models predict "positive" for almost every sentence.
+
+  See [Step 15d](#step-15d-what-we-did--what-happened).
+- **Perplexity (seed 0):** WikiText-2 goes 7.449 (clean) → 7.470 (p = 5%) → 7.549 (20%) → 7.755 (50%) → 8.596 (100%).
+  Random codes give 373.7 and zero codes 277.4. See [Step 15d](#step-15d-what-we-did--what-happened).
+- **Weight scale:** the expert weights have mean |w| 0.0187. One adjacent fault changes a weight by 0.387 × mean |w|
+  on average. The relative Frobenius error grows as √p: 0.037 at p = 1%, 0.163 at 20%, 0.365 at 100%. See
+  [Step 15d](#step-15d-what-we-did--what-happened).
+- **ResNet-18 comparison at 20% adjacent faults:** the retrained clustered ResNet-18 falls from **91.09% to
+  60.07 ± 8.70%** (Step 11b). Inkling 2 Mini stays at 96.26 ± 0.31% on its test set. The two setups differ in
+  scope, task and encoding. See [Step 15d](#step-15d-what-we-did--what-happened) and
+  [the interpretation](#inkling-2-mini-interpretation-and-open-questions).
+
 ## Step 15a: Inkling 2 Mini setup
 
 **Purpose:** add a third model, Inkling 2 Mini
@@ -4911,6 +4953,47 @@ encoding and level use is uniform only. With the defaults (k = 16, 4 index bits)
 **Open for Part 2:** how to cluster the expert tensors (per fused tensor, per expert, or reuse the
 16-value FP4 code of layers 0–19 directly); where the block scales, router and loop gates are
 stored; whether to dequantize to bf16 or work from the NVFP4 values; and an evaluation set.
+
+### Step 15a: what we did / what happened
+
+**What we did.** We read the model's configuration and safetensors headers without downloading the weights. We
+built the model on the meta device to count every parameter, and computed how much dense memory the weights would
+need. Nothing was run on a GPU.
+
+**What happened** (sources: `results/inkling2/architecture_summary.txt` and `results/inkling2/architecture.json`,
+which are git-ignored; `configs/inkling2_mini_inventory.json`, which is tracked):
+
+- **Size.** 26,386,412,544 parameters in total, 26,068,156,416 of them on the text path.
+- **The experts dominate.** They hold 24,461,180,928 parameters in 48 fused tensors:
+  - 128 experts per layer, 8 active per token;
+  - 7,962,624 parameters per expert per layer.
+
+  For comparison: attention 645,414,912, router 7,077,888, token embedding 463,159,296, lm_head 460,933,632, vision
+  tower 292,041,728, projector 26,214,400, norms 216,576, other 30,173,184. There is no dense or shared MLP.
+- **Looped layers.** Layers 6–17 run 3 times, so the 24 layers give 48 layer visits. The 12 looped layers hold
+  12,586,129,920 parameters. Layers 0–5 hold 6,278,906,880, layers 18–23 hold 6,278,909,184, and parameters outside
+  the layers 924,210,432.
+- **Checkpoint formats.** There is one weight file of 19,525,870,752 bytes without its header, or 19,526,019,168
+  bytes with it (from `setup.json`, Step 15c).
+  - **NVFP4 experts, layers 0–19:**
+    - U8 codes, two per byte: `w13` [128, 2304, 1152], `w2` [128, 2304, 576];
+    - F8_E4M3 block scales, one per 16 values: [128, 2304, 144] and [128, 2304, 72];
+    - an F32 `amax` per expert [128];
+    - one F32 outer-scale denominator [1].
+  - **MXFP8 experts, layers 20–23:** F8_E4M3 weights with a U8 scale per 32 values.
+  - **Everything else:** BF16 (994 tensors) or F32 (50 tensors), with no scale tensors.
+- **Memory budget.** Source: `results/fault-rate-estimate-inkling2-mini-{2,128,1024}mb-{slc-area,capacity}/budgets.csv`
+  (git-ignored). The default scope is attention + experts + router, 25,113,673,728 weights, at 4 index bits per
+  weight. Headroom is the budget divided by what is needed; 1.0 would just fit.
+
+  | budget | cells needed at b = 4 (16 levels) | cells available, slc-area | headroom, slc-area, b = 4 | headroom, capacity (any b) |
+  |---:|---:|---:|---:|---:|
+  | 2 MB | 25,113,673,728 | 16,777,216 | 0.00067 | 0.00017 |
+  | 128 MB | 25,113,673,728 | 1,073,741,824 | 0.0428 | 0.0107 |
+  | 1024 MB | 25,113,673,728 | 8,589,934,592 | 0.342 | 0.0855 |
+
+  The weights do not fit at any of the three budgets. The narrower fault scope chosen in Step 15b (the NVFP4 expert
+  codes of layers 0–19, 20,384,317,440 cells) is also larger than the 8,589,934,592 cells of 1024 MB.
 
 ## Step 15b: Inkling 2 Mini fault scope, codec, fault patterns, SST-2 scoring and LoRA (code only)
 
@@ -5154,6 +5237,37 @@ extra state the attention-residual queries keep across layers.
 .venv-inkling/bin/python -m unittest tests.test_nvfp4_codes tests.test_inkling2_faults tests.test_inkling2_sst2_lora tests.test_inkling2_tiny
 ```
 
+### Step 15b: what we did / what happened
+
+**What we did.** We decided where the faults go: the 4-bit expert codes of layers 0–19, one cell per code, with the
+16 codes sorted by value as levels 0–15. We wrote a codec that turns codes into bf16 weights and a fault generator
+on top of the existing `faults.py`. We checked the codec on the real layer 0, downloaded with range reads.
+
+**What happened.**
+
+- **Codec on real layer 0** (`results/inkling2/codec_check.json`, git-ignored):
+  - Our decode matched transformers' dequantize op, called directly on the stored tensors, bit for bit (max |diff|
+    0.0, no NaN). This held for `gate_up_proj` [128, 2304, 2304] and `down_proj` [128, 2304, 1152].
+  - Packing the decoded codes back reproduced the original bytes.
+  - The outer-scale denominator is 2688.0. `amax` ranges over 0.105–0.331 (w13) and 0.152–0.444 (w2), and block
+    scales over 16–448 and 14–448. The largest decoded |weight| is 0.330 (w13) and 0.443 (w2).
+  - This check later turned out to be the wrong reference: `from_pretrained` rounds the scales to bf16 before that
+    op runs. See [Step 15c-fix](#step-15c-fix-what-we-did--what-happened).
+- **Code histogram, layer 0** (1,019,215,872 cells): −0 holds 3.436% and +0 3.435%, so ±0 together hold 6.87%. The
+  boundary levels hold 5.589% (level 0, −6) and 5.583% (level 15, +6).
+- **Code histogram, all of layers 0–19** (20,384,317,440 cells, from `pattern_totals.cells_per_level` in
+  `results/hpc/inkling2/faults/adjacent-p0.2-all-seed0/result.json`):
+  - −0 holds 703,609,090 cells and +0 703,647,091, so ±0 together hold 6.90%;
+  - level 0 holds 5.605% and level 15 5.607%;
+  - the most-used levels are 2 and 13 (−3 and +3), at 7.56% each.
+
+  Because ±0 hold 6.90% of cells, a fault there can swap −0 and +0 without changing any value. In the HPC sweep those
+  swaps were 3.45% of adjacent faults and 3.91% of CTT device faults (`docs/results/inkling2/summary/tasks.csv`).
+- **How fault patterns are stored.** Writing out every fault would cost 10 bytes each, 40.8 GB at p = 0.20. Instead,
+  each pattern is stored as a recipe plus SHA-256 checksums, and the faults are regenerated when needed. On the
+  cluster, 03a wrote one checksum per layer. In all 55 03b tasks, regenerating the faults reproduced every layer
+  checksum: every 03b log says "all … regenerated layer checksums match the 03a record".
+
 ## Step 15c: HPC runs (Inkling 2 Mini, NYU HPC / Slurm)
 
 **Purpose:** job scripts for the first real Inkling 2 Mini runs. They were **not run** here: no
@@ -5395,6 +5509,117 @@ for the arrays. Outputs are under `$RESULTS_DIR/inkling2/{setup,load_check,clean
 - **CPU partition** for 03a (`CPU_PARTITION`), and whether its nodes are as fast per core as the
   M3 Pro the timings come from.
 
+### Step 15c: what we did / what happened
+
+**What we did.** We ran the jobs on NYU HPC, in this order:
+1. setup;
+2. hub-kernel prefetch;
+3. load check (after the Step 15c-fix);
+4. clean evaluation and LoRA timing benchmark;
+5. the 55 CPU pattern tasks (03a);
+6. the 55 GPU evaluation tasks (03b);
+7. the collector (04).
+
+Every GPU job used one NVIDIA H100 80GB HBM3. **No LoRA was trained**; only the step timings were measured. Logs:
+`results/hpc/logs/` (git-ignored).
+
+**Setup** (source: `docs/results/inkling2/setup/setup.json`; log `00_setup-25880634.out`):
+- Ran on 2026-12-07 at commit `019e2c6`.
+- Versions: Python 3.11.18, torch 2.14.1+cu130 (CUDA 13.0, cuDNN 9.24.0), transformers 5.26.0, accelerate 1.16.0,
+  peft 0.22.0, datasets 5.2.0, huggingface_hub 2.6.0, safetensors 0.8.0, kernels 0.19.1.
+- Model snapshot `fcd43a42…` is 19,555,844,488 bytes in total, of which the weight file is 19,526,019,168 bytes. Its
+  SHA-256 `65e60f51…39d1` equals the Hub LFS hash. `mtp.safetensors` was skipped.
+- This job downloaded 262,593 model bytes, because the weights were already in the cache, and 4,822,876 dataset
+  bytes.
+- All four SST-2 sets were rebuilt with their recorded SHA-256 (5,000 / 872 / 1,820 / 500 rows).
+
+**Hub kernels** (source: `docs/results/inkling2/setup/kernels.json`). The prefetch job 25885835 ended with `KERNELS OK`,
+and every later job loaded these exact builds:
+
+| repo | pinned revision | build folder | files | requested as |
+|---|---|---|---:|---|
+| `kernels-community/activation` | `4f0a0db9ca95992e611290b1c22809ff9e261117` | `torch-stable-abi210-cu130-x86_64-linux` | 8 | v2 |
+| `kernels-community/einops` | `6e7a7a8cef4c5838c0048ed1e6d68159ffc21f62` | `torch-cuda` | 20 | dependency of mamba-ssm |
+| `kernels-community/mamba-ssm` | `e0af59c9cc2e04cf9510f9a99246c7ed2d7a0256` | `torch214-cu130-x86_64-linux` | 43 | v7 |
+
+Failed attempts, all fixed:
+- Two load checks failed offline because kernels were not yet cached (jobs 25882412 for mamba-ssm v7, 25883062 for
+  activation v2).
+- The first prefetch (job 25885316) assumed one build folder for all three kernels.
+
+**Clean model** (sources: `docs/results/inkling2/clean/prompt_choice.json`, `clean_eval.json`, `gate.json`; job
+25887708, commit `d7df67b`):
+
+| | raw (4-shot) | chat |
+|---|---:|---:|
+| prompt-selection-500 accuracy | **93.40%** (467/500) | 93.20% (466/500) |
+| mean prompt length (tokens) | 123.1 | 52.1 |
+
+- **Prompt choice.** The raw format was chosen (higher accuracy). Its four demonstrations are training rows 24783,
+  23095, 19600 and 27751.
+- **Labels.** " negative" = 152085 and " positive" = 151180, each a single token.
+- **Clean accuracy:**
+  - sst2-validation-872: **95.30%** (831/872; 2 ties; 14.5 s);
+  - sst2-original-test-1820: **96.54%** (1,757/1,820; 30.0 s).
+- **Load and memory.** Model load took 16.3 s; peak GPU memory was 54.59 GB allocated.
+- **Gate.** The 80% gate passed.
+
+**LoRA step timing** (sources: `docs/results/inkling2/clean/benchmark_A.json`, `benchmark_B.json`; batch 8, gradient
+checkpointing, raw prompt):
+
+| option | trainable params | steps | s/step, mean (median) of steps 2–N | peak GPU allocated (reserved) |
+|---|---:|---:|---:|---:|
+| A: attention q/k/v/o | 1,671,168 | 30 | **0.91** (0.79) | **57.11 GB** (57.36) |
+| B: A + experts of layers 0–19 | 84,246,528 | 10 | **1.47** (1.44) | **60.42 GB** (60.78) |
+
+**03a patterns** (CPU only; source: logs `ink2-03a-patterns-*.out`; array 25887954):
+- All 55 tasks finished, and every audit passed all 9 checks.
+- Per task: pattern generation took 149–684 s (median 436) and the audit 1,415–5,704 s (median 3,827). In total
+  0.43–1.73 h per task, 62.1 task-hours for the array.
+- That is above the Step 15c estimate of 39–47 min per task and 33–40 task-hours. The audit is the main cost.
+- **Task 42** (`device-rn1.76ua-all-seed2`) timed out the first time:
+  - job 25887997: generation took 7,544 s, and Slurm cancelled the job at its 3 h limit during the audit;
+  - rerun, job 25931213: generation took 495 s, and the audit passed all 9 checks in 4,642 s;
+  - both runs drew the same 2,578,266,180 faults.
+
+**03b evaluation** (GPU; source: `timings` in `results/hpc/inkling2/faults/*/result.json`; array 25931253):
+- All 55 tasks finished.
+- Per task: model load 8.0–28.3 s (median 9.0), faulty-weight build 150–1,475 s (median 419), and both SST-2 sets
+  45.1–46.4 s. Peak GPU memory was 54.18–54.66 GB allocated.
+- These stages add up to 7.46 h for the array, a median of 7.9 min per task. Step 15c had assumed 15 min for load +
+  evaluation; the measured value is about 1 min. Rebuilding the faulty weights dominates.
+- Task 42's evaluation ran after its 03a rerun (job 25951119).
+
+**Realized fault rates** (source: `docs/results/inkling2/summary/tasks.csv`):
+- Adjacent tasks are within 0.000004 of the requested p.
+- CTT read noise 0 / 0.92 / 1.29 / 1.76 µA gave 1.189% / 3.886% / 7.074% / 12.649% of cells. Step 15b estimated
+  1.18%, 3.86%, 7.02% and 12.5% assuming equal use of every level.
+
+**The whole sweep**: mean ± SD over the 5 patterns per setting, 55 tasks (source: `docs/results/inkling2/summary/summary.md`;
+the per-task rows are in `tasks.csv`):
+
+| setting | region | patterns | sst2-validation-872 acc % (mean ± SD) | sst2-original-test-1820 acc % (mean ± SD) |
+|---|---|---:|---:|---:|
+| clean (raw prompt) | — | — | 95.30 | 96.54 |
+| adjacent p = 0.0009 | all | 5/5 | 95.53 ± 0.18 | 96.49 ± 0.19 |
+| adjacent p = 0.01 | all | 5/5 | 95.60 ± 0.28 | 96.43 ± 0.15 |
+| adjacent p = 0.05 | all | 5/5 | 95.30 ± 0.27 | 96.22 ± 0.21 |
+| adjacent p = 0.1 | all | 5/5 | 95.16 ± 0.25 | 96.19 ± 0.11 |
+| adjacent p = 0.2 | all | 5/5 | 95.46 ± 0.35 | 96.26 ± 0.31 |
+| CTT read noise 0 µA | all | 5/5 | 95.39 ± 0.30 | 96.38 ± 0.18 |
+| CTT read noise 0.92 µA | all | 5/5 | 95.41 ± 0.14 | 96.36 ± 0.12 |
+| CTT read noise 1.29 µA | all | 5/5 | 95.46 ± 0.34 | 96.47 ± 0.05 |
+| CTT read noise 1.76 µA | all | 5/5 | 95.30 ± 0.39 | 96.20 ± 0.08 |
+| adjacent p = 0.05 | looped | 5/5 | 95.28 ± 0.29 | 96.37 ± 0.16 |
+| adjacent p = 0.05 | nonlooped | 5/5 | 95.41 ± 0.30 | 96.32 ± 0.13 |
+
+Every setting is within 0.35 pp of clean in mean accuracy:
+- the largest drop is −0.35 pp on the test set (p = 0.1: 96.19%);
+- the largest gain is +0.30 pp on validation (p = 0.01: 95.60%);
+- the SDs are 0.05–0.39 pp.
+
+Step 15d checks whether that means the model tolerates the faults, or that the faults never reached it.
+
 ## Step 15c-fix: diagnose the 01 load-check failure; pin the hub kernels; match transformers' decode
 
 **Status.** The first HPC load check (`hpc/01_load_check.sbatch`, job 25883601, one H100, commit 019e2c6)
@@ -5410,7 +5635,7 @@ In Part 2 our codec was bit-identical to `Inkling2LoopDequantizeExperts` called 
   float32 (`core_model_loading.py` 804-815);
 - variants `sources_cast_to_param_dtype` and `amax_cast_to_param_dtype_only` are bit-identical to the runtime
   tensors of layers 0, 1 and 19, w13 and w2 (0 differing elements); our decode at that time
-  (fp32 amax / denominator) differed in 21-23% of elements, by at most 1 bf16 ULP;
+  (fp32 amax / denominator) differed in 21-25% of elements (21.1-25.1% per tensor in `decode_diag.json`), by at most 1 bf16 ULP;
 - logits on the 20 prompts: closest variant max |diff| 0, our decode at that time 2.37; argmax 20/20 for both;
 - peak GPU memory 59.44 GB in the diagnostic job.
 
@@ -5560,12 +5785,50 @@ tail -n 6 "$RESULTS_DIR"/logs/ink2-01-load-<jobid>.out              # Decode var
 If `00b` cannot reach the Hub from a GPU node, it fails at the download; then the kernels must be prefetched
 from a node that has both, or the GPU partition's internet access must be confirmed.
 
+### Step 15c-fix: what we did / what happened
+
+**The failure** (log `ink2-01-load-25883601.out`; job 25883601 on gh003, commit `019e2c6`). The first load check that
+reached the comparison failed. It compares the model as transformers loads it with the model rebuilt by our code:
+- over 20 prompts, max |logit diff| was **2.37465**, above the bf16 bound of 0.2206;
+- the argmax still agreed on 20/20 prompts;
+- the expert tensors were not bit-identical (`layer00.w13`, `layer00.w2`, `layer01.w13`, …);
+- peak GPU memory was 54.66 GB.
+
+The log ends `LOAD CHECK FAILED … Do not run later stages`, and nothing downstream was run.
+
+**The diagnostic** (source: `docs/results/inkling2/diag/decode_diag.json`; job 25885846, commit `859235a`, layers 0, 1
+and 19, 135 s, peak GPU memory 59.44 GB):
+- **The loader casts first.** transformers casts every expert source tensor to bf16 before dequantizing: the U8
+  codes, the F8_E4M3 block scales, the F32 `amax` and the F32 denominator. That covers 176 expert checkpoint keys,
+  and the op received bf16 inputs in every traced call.
+- **Which variants match.** Two variants were bit-identical to the live weights in all 6 traced tensors (0 differing
+  elements, 0 ULP): `sources_cast_to_param_dtype` and `amax_cast_to_param_dtype_only`. So did transformers' op run on
+  the inputs it actually received.
+- **Our old decode was off by 1 bf16 step.** It kept `amax` and the denominator in fp32. It differed in 21.1–25.1% of
+  elements per tensor (716,737,552 elements over the 6 tensors), by at most 1 bf16 ULP.
+- **Why Step 15b missed it.** Transformers' op called directly on the stored (fp32) checkpoint tensors gives the same
+  result as our old decode, and that is the comparison Step 15b made.
+- **Logits on the 20 prompts:** the matching variant gives max |diff| **0.0**; the old decode 2.3746.
+
+**Decision.** The default decode became `sources_cast_to_param_dtype` (commit `d7df67b`). It rounds the block scale,
+`amax` and denominator to bf16 first, like `from_pretrained`. Clean and faulty weights both use it.
+
+**The passing load check** (source: `docs/results/inkling2/load_check/load_check.json`; job 25887329 on gh015, commit
+`d7df67b`):
+- max |logit diff| **0.0** over 20 prompts (bound 0.2206; largest |logit| 28.24);
+- argmax 20/20;
+- all 40 expert tensors of layers 0–19 bit-identical;
+- model load 9.6 s, peak GPU memory 54.59 GB allocated;
+- the log ends `LOAD CHECK PASSED`.
+
+Every later job records `expert_decode: sources_cast_to_param_dtype`.
+
 ## Step 15d: do the faults reach the evaluated Inkling 2 Mini? Positive controls and sensitive damage measures (code only)
 
 **Why.** The 55-task 03a+03b sweep (HPC, commit `d7df67b`) reported no SST-2 accuracy loss at any setting. As
 reported from `RESULTS_DIR/inkling2/summary/` (not in this checkout): clean 95.30 / 96.54% (val-872 / test-1820),
-and every adjacent p = 0.0009–0.20 and CTT read-noise 0–1.76 µA setting within about 0.3 pp of clean (SD 0.1–0.4 pp
-over 5 patterns). The pattern statistics are real: at p = 0.2, about 4.08e9 faults in 20.38e9 cells. Before reading
+and every adjacent p = 0.0009–0.20 and CTT read-noise 0–1.76 µA setting within 0.35 pp of clean (SD 0.05–0.39 pp
+over 5 patterns; corrected from "about 0.3 pp, SD 0.1–0.4" once the summary files were copied back). The pattern statistics are real: at p = 0.2, about 4.08e9 faults in 20.38e9 cells. Before reading
 this as fault tolerance, Step 15d adds proof that the faults reach the evaluated model, positive controls, and damage
 measures more sensitive than accuracy. **Nothing here was run on the real model.** Everything was checked on the
 tiny model on CPU.
@@ -5719,6 +5982,152 @@ in `result.json`, which can replace the assumption.
 | 03d weight stats (CPU) | 1 | clean decode + 3 regenerations | < 1 h |
 
 Hard ceilings from the time limits: 03c 82.5, 05 8, 06 10.5 GPU-h.
+
+### Step 15d: what we did / what happened
+
+**What we did.** On 2026-12-08, at commit `81f214c`, we ran:
+- the WikiText-2 setup (00c) on a login node;
+- the weight statistics (03d, CPU, job 25976956, 1,556 s);
+- the two control patterns (05a, CPU);
+- the reach check (03c) for **seed 0 of p = 1%, 5% and 20% only** (tasks 5, 10, 20);
+- the 4 controls (05) and the 7 perplexity tasks (06).
+
+**The other 52 03c tasks were not run**, so the 03b results of those tasks have no reach record. Neither do any of
+the CTT tasks. No job failed, and no log contains `FAULTS DID NOT REACH THE EVALUATED MODEL`.
+
+The two control patterns from 05a:
+- p = 0.5: 10,192,104,612 faults, generated in 605 s; audit passed all 9 checks in 4,028 s;
+- p = 1.0: 20,384,317,440 faults, generated in 977 s; audit passed all 9 checks in 6,054 s.
+
+The recorded stage times add up to 0.44 h for the three 03c tasks, 1.67 h for 05 and 1.32 h for 06.
+
+**Task 1: the faults reach the evaluated model** (sources: `docs/results/inkling2/faults/<task>/reach.json`).
+"Elements differing" counts the live bf16 expert elements of layers 0–19 (20,384,317,440 in all) that differ from a
+separate clean decode on CPU. The expected count is the number of value-changing faults after the bf16 cast.
+
+| setting (seed 0) | faults | ±0 flips | expected | elements differing | all 40 tensors match | rel. Frobenius error | max \|logit diff\|, 5 prompts | argmax unchanged | hidden cosine, 5 prompts (mean / min) |
+|---|---:|---:|---:|---:|---|---:|---:|---:|---|
+| adjacent p = 0.01 | 203,853,150 | 7,037,548 | 196,815,602 | **196,815,602** | yes | 0.0365 | 1.841 | 5/5 | 0.9954 / 0.9925 |
+| adjacent p = 0.05 | 1,019,227,955 | 35,186,952 | 984,041,003 | **984,041,003** | yes | 0.0817 | 1.596 | 5/5 | 0.9951 / 0.9939 |
+| adjacent p = 0.2 | 4,076,871,201 | 140,740,896 | 3,936,130,305 | **3,936,130,305** | yes | 0.1633 | 3.853 | 5/5 | 0.9839 / 0.9722 |
+
+- **No change was lost in rounding.** In all three runs, no value change disappeared in the bf16 cast
+  (`value_changes_lost_in_cast` 0), and no live weight was NaN or inf.
+- **Logit scale.** The largest clean logit on these prompts is 27.61.
+- **03b used these same weights.** 03c rebuilt each model from the 03a record and re-scored sst2-validation-872. It
+  got the same accuracy as 03b (95.30%, 95.53%, 95.87%), 872/872 identical predictions, and a max |margin diff| of
+  0.0 against the 03b margins. So these three 03b accuracies were measured on these faulty weights.
+
+**Task 3: weight scale** (sources: `docs/results/inkling2/weight_stats/weight_stats.json` from CPU job 03d; the same
+numbers appear in the live-model `reach.json`):
+- **Clean expert weights, layers 0–19:** mean |w| **0.018721**, RMS **0.024051**.
+  - Per layer, mean |w| ranges over 0.01859–0.01875.
+  - Per tensor, `gate_up_proj` has mean |w| 0.01643–0.01649 and `down_proj` 0.02289–0.02332.
+  - That is roughly 780 times the 2.4e-5 of the tiny test fixture that motivated the logits rule.
+- **Size of one fault:** mean |change| per fault is **0.00724**, which is **0.387 × mean |w|**, at p = 0.01, 0.05
+  and 0.2.
+- **Relative Frobenius error:** 0.0365, 0.0817 and 0.1633 at those three rates. The per-layer values stay within
+  0.0365–0.0366, 0.0816–0.0818 and 0.1632–0.1636.
+- **The CPU and GPU measurements agree.** 03d (CPU) and 03c (live GPU parameters) report the same mean |w|, RMS,
+  relative Frobenius error and change per fault.
+
+**Task 2 + 4: controls and sensitive measures** (sources: `docs/results/inkling2/summary/controls_table.md`, built by
+`hpc/07_collect_controls.py`; `results/hpc/inkling2/controls/*/result.json` and `ppl/*/result.json`). How to read
+it:
+- **Mixed sources in the p = 0.05 and 0.2 rows.** Their SST-2, flip and margin columns are means over 5 patterns.
+  Their elements-differing, perplexity and cosine columns are seed 0 only. The p = 0.5 / 1.0 rows and the controls
+  are seed 0.
+- **Flips** are counted against the clean predictions: R→W = right to wrong, W→R = wrong to right.
+- **Margin.** margin = logp(" positive") − logp(" negative"). A negative shift toward the label means damage.
+- **Perplexity** is WikiText-2 over 102,300 predicted tokens. **Hidden cosine** is over 20 prompts. The clean run
+  gives 1.0000 for both the mean and the minimum, and max |logit diff| 0.0, so the noise floor is zero.
+
+| setting | elements differing (= expected) | rel. Frobenius | SST-2 val / test % | flips val (R→W / W→R) | flips test (R→W / W→R) | margin shift val / test | shift toward label val / test | WikiText-2 ppl | hidden cos mean / min |
+|---|---:|---:|---|---|---|---|---|---:|---|
+| clean | 0 | 0 | 95.30 / 96.54 | — | — | — | — | **7.449** | 1.0000 / 1.0000 |
+| adjacent p = 0.05 | 984,041,003 (yes) | 0.0817 | 95.30 / 96.22 | 5.0 / 5.0 | 11.4 / 5.6 | −0.115 / −0.125 | −0.097 / −0.094 | 7.470 | 0.9927 / 0.9840 |
+| adjacent p = 0.2 | 3,936,130,305 (yes) | 0.163 | 95.46 / 96.26 | 5.0 / 6.4 | 13.8 / 8.8 | −0.234 / −0.249 | −0.159 / −0.165 | 7.549 | 0.9834 / 0.9722 |
+| adjacent p = 0.5 | 9,840,312,088 (yes) | 0.258 | 95.76 / 95.99 | 9 / 13 | 21 / 11 | 0.070 / 0.056 | 0.167 / 0.141 | 7.755 | 0.9716 / 0.9135 |
+| adjacent p = 1.0 (every cell) | 19,680,744,484 (yes) | 0.365 | **94.38 / 95.49** | 22 / 14 | 38 / 19 | −0.321 / −0.332 | −0.959 / −0.986 | **8.596** | 0.9630 / 0.9184 |
+| random 4-bit codes | 19,022,252,484 (yes) | 1.45 | **50.92 / 49.89** | 413 / 26 | 881 / 32 | 0.926 / 0.862 | −3.461 / −3.484 | **373.668** | 0.3976 / 0.3313 |
+| all codes +0 | 18,977,061,259 (yes) | 1 | **50.92 / 49.89** | 413 / 26 | 881 / 32 | 1.120 / 1.068 | −3.466 / −3.497 | **277.380** | 0.4197 / 0.3377 |
+
+More detail from the same files:
+- **Changed codes in the controls** (`controls/*/transform.json`): random codes changed 19,110,215,015 of
+  20,384,317,440 codes; zero codes changed 19,680,670,349. Both checksum digests are recorded (`acf67743…`,
+  `b74ed1cd…`), and the scales were untouched.
+- **Largest logit change on the 5 probe prompts:** p = 0.5 4.730, p = 1.0 4.561 (argmax unchanged 5/5); random
+  codes 29.04, zero codes 26.56 (argmax unchanged 0/5).
+- **Why the two destructive controls score identically** (from their `margins_*.json`): they predict "positive"
+  almost always.
+  - Zero codes: 872/872 validation and 1,820/1,820 test sentences.
+  - Random codes: 868/872 and 1,818/1,820.
+
+  The positive share of the labels is 444/872 = 50.92% and 908/1,820 = 49.89%. Those 50.92% / 49.89% are therefore
+  the always-"positive" score, not a measure of partial damage.
+- **Perplexity relative to clean:** +0.3% at p = 0.05, +1.3% at 0.2, +4.1% at 0.5, +15.4% at 1.0, ×50 for random
+  codes, ×37 for zero codes.
+
+**Comparison with ResNet-18 at 20% adjacent faults** (source:
+`results/resnet18-cifar10-retrained-fault-sweep-seed42/aggregate.json`, Step 11b, git-ignored): ResNet-18 compared
+with Inkling 2 Mini under adjacent faults with the same rule (each faulted cell moves one level, boundary levels
+inward):
+
+| | ResNet-18, retrained clustered (CIFAR-10 test) | Inkling 2 Mini (SST-2 test-1820) |
+|---|---:|---:|
+| fault-free | 91.09% | 96.54% |
+| p = 0.20, 5 patterns | **60.07 ± 8.70%** (−31.02 pp) | **96.26 ± 0.31%** (−0.28 pp) |
+| p = 1.0, seed 0 | not run | 95.49% (−1.05 pp) |
+
+The setups differ in more than the model:
+- **Scope.** ResNet-18 faults all 11,172,032 Conv2d/Linear weight cells, whose 16 levels are per-tensor k-means
+  centroids. Inkling 2 Mini faults only the NVFP4 expert codes of layers 0–19, whose 16 levels are a fixed E2M1 grid
+  times reliable scales. Its attention, router, MXFP8 experts (layers 20–23), embedding and lm_head stay
+  fault-free.
+- **Task.** CIFAR-10 is a 10-class image task; SST-2 here is 2-class, scored few-shot with 4 demonstrations.
+- **Not measured for ResNet-18:** its relative Frobenius error and change per fault relative to mean |w|.
+
+### Inkling 2 Mini: interpretation and open questions
+
+**What is measured:**
+- **The faults are in the model that was scored.** For the three seed-0 tasks checked (p = 1%, 5%, 20%), the live
+  weight changes equal the expected value-changing faults element for element. Re-scoring reproduces the 03b
+  predictions exactly.
+- **The model is not insensitive to its experts.** Setting all expert codes of layers 0–19 to +0, or randomizing
+  them, collapses SST-2 to a constant "positive" answer and raises perplexity from 7.45 to 277–374.
+- **Adjacent faults are small per weight.** One fault moves a weight by 0.387 × mean |w| on average. The relative
+  Frobenius error grows as 0.365·√p and reaches 0.365 when every cell is faulted, against 1.0 for zero codes and
+  1.45 for random codes.
+- **The damage is visible on measures more sensitive than accuracy, and grows with p:**
+  - perplexity +1.3% at p = 0.2 and +15.4% at p = 1.0;
+  - hidden-state cosine down to 0.97 (p = 0.2) and 0.92 (p = 1.0) on the worst prompt;
+  - at p = 1.0, a mean margin shift toward the label of −0.96 / −0.99 and 36 / 57 changed predictions (val / test).
+
+  SST-2 accuracy changes by at most 0.35 pp up to p = 0.2, and by −0.92 / −1.05 pp at p = 1.0 (one pattern).
+
+**What is not yet tested** (so *why* the model is robust is open):
+- **Untested explanations.** None of these has been measured on its own:
+  - adjacent errors averaging out over the 8 active experts and 2304-wide dot products;
+  - the fault-free attention, router, MXFP8 layers 20–23 and residual stream carrying the prediction;
+  - SST-2 being too easy a probe.
+- **No severity between adjacent and destructive.** Nothing yet sits between adjacent faults (relative error ≤ 0.365)
+  and the destructive controls (≥ 1.0). Examples would be faults that jump more than one level, faults in the block
+  scales or `amax`, or faults that flip signs.
+- **Reach coverage is partial.** It is confirmed for 3 of the 55 sweep tasks, and for no CTT task. The other 52 03c
+  tasks were not run.
+- **Seed 0 only.** Perplexity, hidden drift and the p = 0.5 / 1.0 / random / zero controls use one pattern each.
+- **ResNet-18 is not like-for-like.** The comparison does not separate scope, encoding (k-means vs E2M1 × scales)
+  and task.
+
+**Open decisions:**
+- **Router and attention faults.** Should faults extend to what Step 15b kept reliable? That is attention
+  (645,414,912 params), the router (7,077,888), the MXFP8 experts of layers 20–23, or the scales.
+- **LoRA at p = 1.0.** This is the only adjacent setting with a measurable SST-2 loss (about 1 pp, one pattern).
+  Step 15c measured the step cost: Option A 0.91 s/step at 57.1 GB, Option B 1.47 s/step at 60.4 GB. A LoRA run here
+  would test recovery on a small loss. A harsher fault model may be needed for a LoRA test to be informative.
+- **LLM memory budget.** The faulted scope alone is 20,384,317,440 four-bit cells and does not fit 2, 128 or
+  1024 MB (Step 15a). What part of Inkling 2 Mini would actually sit in the dense memory, and at which budget, is
+  still to be decided.
 
 
 ## Next steps
